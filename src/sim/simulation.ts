@@ -28,6 +28,8 @@ export type GameEvent =
   | { type: 'rampAbort'; ball: number; ramp: string }
   | { type: 'ramp'; ball: number; ramp: string }
   | { type: 'skillShot'; ball: number }
+  /** 穿過轉輪：spins＝轉幾圈，dir＝-1 往上（遠離擋板）、+1 往下 */
+  | { type: 'spinner'; ball: number; spins: number; dir: number }
   /** 球離開發射道進入主場（球保護從這裡起算） */
   | { type: 'enterPlay'; ball: number }
   | { type: 'drain'; ball: number; escaped: boolean };
@@ -64,6 +66,8 @@ export interface SimCounters {
   stucks: number;
   layerHits: number;
   nudges: number;
+  /** 轉輪累計圈數 */
+  spins: number;
 }
 
 export interface Ball {
@@ -87,6 +91,8 @@ export interface Ball {
   /** 上一步真的碰到的碰撞體 */
   touching: Set<number>;
   maxSpeed: number;
+  /** 上次穿過轉輪的時間（冷卻用） */
+  spinnerAt: number;
 }
 
 const NO_CONTROLS: Controls = { left: false, right: false, launch: false };
@@ -118,8 +124,13 @@ export class Simulation {
     stucks: 0,
     layerHits: 0,
     nudges: 0,
+    spins: 0,
   };
   events: SimEvent[] = [];
+  /** 轉輪目前的角速度（圈/秒，畫面用；正＝往上轉） */
+  spinnerRate = 0;
+  /** 轉輪累計角度（圈，畫面用） */
+  spinnerTurns = 0;
   /** 最後一次發射速度（cm/s） */
   lastLaunchSpeed = 0;
   /** 下一顆送出的球是否可觸發技巧路線（gameRules 設定） */
@@ -213,6 +224,7 @@ export class Simulation {
       bumperTouch: this.geom.bumpers.map(() => 0),
       touching: new Set(),
       maxSpeed: 0,
+      spinnerAt: -Infinity,
     };
     this.balls.push(ball);
     this.updateGate();
@@ -369,6 +381,11 @@ export class Simulation {
     this.phys.step();
     this.time += dt;
     this.steps++;
+    if (this.spinnerRate !== 0) {
+      this.spinnerTurns += this.spinnerRate * dt;
+      this.spinnerRate *= Math.pow(this.cfg.spinner.spinDecay, dt);
+      if (Math.abs(this.spinnerRate) < 0.05) this.spinnerRate = 0;
+    }
 
     // 4) 真的碰到（接觸距離 ≤ touchDistance）且是「新開始」的接觸 → 有效事件
     for (const b of this.balls) {
@@ -516,6 +533,24 @@ export class Simulation {
         this.emit({ type: 'ramp', ball: b.id, ramp: r.id });
       }
     });
+    // 轉輪：下層球穿過轉片線段（不分方向）
+    const sp = this.cfg.spinner;
+    if (
+      b.phase === 'play' &&
+      p1.y < sp.maxBallY &&
+      p0.y < sp.maxBallY &&
+      this.time - b.spinnerAt >= sp.cooldown &&
+      segmentsIntersect(p0.x, p0.z, p1.x, p1.z, sp.x0, sp.z, sp.x1, sp.z)
+    ) {
+      b.spinnerAt = this.time;
+      const vz = (p1.z - p0.z) / this.dt;
+      const spins = Math.max(1, Math.min(sp.maxSpins, Math.round(Math.abs(vz) / sp.speedPerSpin)));
+      const dir = vz < 0 ? -1 : 1;
+      this.counters.spins += spins;
+      // 畫面：讓轉片在約 1 秒內轉完這些圈（指數衰減的初速 ≈ 圈數 × -ln(decay)）
+      this.spinnerRate = -dir * spins * -Math.log(sp.spinDecay);
+      this.emit({ type: 'spinner', ball: b.id, spins, dir });
+    }
     if (b.skillArmed && b.phase === 'play') {
       const sg = g.skillGate;
       if (p1.z > p0.z && segmentsIntersect(p0.x, p0.z, p1.x, p1.z, sg.a[0], sg.a[1], sg.b[0], sg.b[1]) && p1.y < 3) {

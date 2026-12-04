@@ -15,6 +15,8 @@ export class Game implements RulesHost {
   history: (GameEvent & { t: number })[] = [];
   private serveTimer = -1;
   private pendingReleases = 0;
+  /** 多球放球次數（輪流用 multiballReleases 的位置） */
+  private releaseCount = 0;
 
   constructor(cfg: TableConfig = tableConfig) {
     this.sim = new Simulation(cfg);
@@ -46,9 +48,17 @@ export class Game implements RulesHost {
     this.tryRelease();
   }
 
+  lockBall(ball: number, delay: number): void {
+    const b = this.sim.balls.find((x) => x.id === ball);
+    if (b) this.sim.removeBall(b);
+    this.scheduleServe(delay, false);
+  }
+
   private tryRelease(): void {
+    const at = this.cfg.rules.multiballReleases;
     while (this.pendingReleases > 0) {
-      if (!this.sim.releaseBall(this.cfg.rules.multiballRelease)) return;
+      if (!this.sim.releaseBall(at[this.releaseCount % at.length])) return;
+      this.releaseCount++;
       this.pendingReleases--;
     }
   }
@@ -59,6 +69,7 @@ export class Game implements RulesHost {
     this.rules.reset();
     this.serveTimer = -1;
     this.pendingReleases = 0;
+    this.releaseCount = 0;
     this.history = [];
     this.sim.skillArmedOnServe = true;
     this.sim.serveBall();
@@ -88,6 +99,16 @@ export class Game implements RulesHost {
     this.rules.multiball = false;
     const r = this.cfg.ball.radius;
     this.sim.placeInPlay({ x: pos[0], y: r, z: pos[1] }, { x: vel[0], y: 0, z: vel[1] });
+  }
+
+  /** 開發用：點亮鎖球燈 */
+  devLightLock(): void {
+    this.rules.lockLit = true;
+  }
+
+  /** 開發用：直接開始重力風暴 */
+  devWizard(): void {
+    this.rules.devStartWizard();
   }
 
   /** 開發用：三個目標燈全亮（雙球中不動作） */

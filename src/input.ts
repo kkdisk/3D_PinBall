@@ -16,6 +16,8 @@ export type DevAction =
   | 'feedLeft'
   | 'feedRight'
   | 'lightAll'
+  | 'lightLock'
+  | 'wizard'
   | 'mute'
   | 'devPanel'
   | 'newGame'
@@ -42,6 +44,8 @@ const ACTION_KEYS: Record<string, DevAction> = {
   Digit6: 'feedLeft',
   Digit7: 'feedRight',
   KeyL: 'lightAll',
+  KeyK: 'lightLock',
+  KeyG: 'wizard',
   KeyM: 'mute',
   Backquote: 'devPanel',
   KeyN: 'newGame',

@@ -22,7 +22,12 @@ export type SoundName =
   | 'extraBall'
   | 'ballSave'
   | 'tiltWarn'
-  | 'tilt';
+  | 'tilt'
+  | 'spinner'
+  | 'lock'
+  | 'multiball3'
+  | 'wizardStart'
+  | 'wizardEnd';
 
 type Ctx = AudioContext;
 
@@ -139,6 +144,24 @@ export class Sfx {
         break;
       case 'tiltWarn':
         this.tone('square', 220, 220, 0.18, 0.22);
+        break;
+      case 'spinner':
+        // k＝圈數比例：轉越多越亮
+        this.tone('square', 900 + 500 * k, 1400 + 600 * k, 0.04, 0.12);
+        break;
+      case 'lock':
+        this.arp([330, 494, 659, 988], 0.07, 'square', 0.18);
+        this.burst(0.08, 1200, 0.15);
+        break;
+      case 'multiball3':
+        this.arp([392, 523, 659, 784, 1047, 1319, 1568, 2093], 0.08, 'sawtooth', 0.16);
+        break;
+      case 'wizardStart':
+        this.sweep(0.8, 200, 3200, 0.22);
+        this.arp([523, 659, 784, 1047, 1319, 1568], 0.1, 'sawtooth', 0.18);
+        break;
+      case 'wizardEnd':
+        this.arp([1568, 1319, 1047, 784, 1047, 1568, 2093], 0.09, 'triangle', 0.28);
         break;
       case 'tilt':
         this.tone('sawtooth', 160, 60, 0.9, 0.3);

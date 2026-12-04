@@ -131,6 +131,25 @@ body {
   letter-spacing: 1px;
   text-shadow: 0 0 10px #ff2050;
 }
+#score .wizard {
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-shadow: 0 0 8px var(--magenta), 0 0 16px var(--magenta);
+}
+.lamp.lock {
+  border-radius: 3px;
+}
+.lamp.lock.lit {
+  background: #c8ff3d;
+  border-color: #f0ffd0;
+  box-shadow: 0 0 8px #c8ff3d;
+}
+.locklit {
+  margin-left: 3px;
+  color: #c8ff3d;
+  text-shadow: 0 0 6px #c8ff3d;
+}
 #over .summary {
   margin-top: 6px;
   font-size: 12px;

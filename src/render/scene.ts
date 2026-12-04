@@ -40,6 +40,8 @@ const C = {
   drain: 0xff2050,
   release: 0xc070ff,
   plunger: 0x8890b0,
+  spinner: 0xc8ff3d,
+  wizard: 0xff3df0,
 };
 
 export interface ScreenRect {
@@ -74,6 +76,11 @@ export class TableRenderer {
   private drainFlash = 0;
   private readonly stars: THREE.Points;
   private readonly plunger: THREE.Mesh;
+  /** 轉輪的轉片（繞 X 軸轉） */
+  private readonly spinnerFlap: THREE.Object3D;
+  private readonly spinnerMat: THREE.MeshStandardMaterial;
+  private spinnerFlash = 0;
+  private readonly floorMat: THREE.MeshStandardMaterial;
   private readonly debugLines: THREE.LineSegments;
   /** 桌面外框八個角（桌面座標），自動取景用 */
   private readonly bounds: THREE.Vector3[] = [];
@@ -129,9 +136,7 @@ export class TableRenderer {
         for (const y of [-1, cfg.table.outerWallHeight]) this.bounds.push(new THREE.Vector3(x, y, z));
 
     // 桌面：深藍＋霓虹格線（程式產生的貼圖）
-    const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(W, 1, L),
-      new THREE.MeshStandardMaterial({
+    this.floorMat = new THREE.MeshStandardMaterial({
         color: C.floor,
         roughness: 0.75,
         metalness: 0.2,
@@ -139,8 +144,8 @@ export class TableRenderer {
         emissiveMap: this.gridTexture(W, L, true),
         emissive: new THREE.Color(C.grid),
         emissiveIntensity: 0.9,
-      }),
-    );
+      });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 1, L), this.floorMat);
     floor.position.y = -0.5;
     floor.receiveShadow = true;
     this.table.add(floor);
@@ -298,6 +303,38 @@ export class TableRenderer {
     this.plunger.position.set(g.laneCenterX, 0.8, lane.stopperZ + 2);
     this.table.add(this.plunger);
 
+    // 轉輪（純畫面；判定在 Simulation，沒有碰撞體）：兩根細柱＋上方橫軸＋會轉的轉片
+    const sp = cfg.spinner;
+    const spW = sp.x1 - sp.x0;
+    const axisY = sp.flapHeight + 0.3;
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x3a4070, emissive: C.spinner, emissiveIntensity: 0.25 });
+    for (const x of [sp.x0, sp.x1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, axisY + 0.2, 8), postMat);
+      post.position.set(x, (axisY + 0.2) / 2, sp.z);
+      this.table.add(post);
+    }
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, spW, 8), postMat);
+    axle.rotation.z = Math.PI / 2;
+    axle.position.set((sp.x0 + sp.x1) / 2, axisY, sp.z);
+    this.table.add(axle);
+    this.spinnerMat = new THREE.MeshStandardMaterial({
+      color: C.spinner,
+      emissive: C.spinner,
+      emissiveIntensity: 0.35,
+      metalness: 0.6,
+      roughness: 0.3,
+      side: THREE.DoubleSide,
+    });
+    const flapGeo = new THREE.BoxGeometry(spW - 0.5, sp.flapHeight, 0.12);
+    flapGeo.translate(0, -sp.flapHeight / 2, 0);
+    const flap = new THREE.Mesh(flapGeo, this.spinnerMat);
+    const flapEdges = new THREE.LineSegments(new THREE.EdgesGeometry(flapGeo), new THREE.LineBasicMaterial({ color: C.spinner }));
+    flap.add(flapEdges);
+    this.spinnerFlap = new THREE.Group();
+    this.spinnerFlap.add(flap);
+    this.spinnerFlap.position.set((sp.x0 + sp.x1) / 2, axisY, sp.z);
+    this.table.add(this.spinnerFlap);
+
     // 鋼珠：鉻面，反射程式產生的環境（只給球用）
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -418,6 +455,7 @@ export class TableRenderer {
       const i = this.game.sim.geom.ramps.findIndex((r) => r.id === e.ramp);
       if (i >= 0) this.rampFlash[i] = 0.6;
     } else if (e.type === 'drain') this.drainFlash = 0.5;
+    else if (e.type === 'spinner') this.spinnerFlash = 0.3;
   }
 
   setBloom(on: boolean): void {
@@ -577,9 +615,24 @@ export class TableRenderer {
       const f = this.rampFlash[i] / 0.6;
       mat.emissiveIntensity = 0.12 + 0.9 * f;
       this.rampEdges[i].opacity = 0.9;
-      // 雙球中右坡護欄脈動提示
+      // 三燈全亮：右坡脈動（打右坡啟動雙球）；鎖球燈亮：左環形高架脈動（打左邊鎖球）
       if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
+      if (i === 0 && rules.lockLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
     });
+
+    // 轉輪：轉片角度跟著模擬的累計圈數；剛轉時發亮
+    this.spinnerFlap.rotation.x = sim.spinnerTurns * Math.PI * 2;
+    this.spinnerFlash = Math.max(0, this.spinnerFlash - frameDt);
+    this.spinnerMat.emissiveIntensity = 0.35 + Math.min(1.5, Math.abs(sim.spinnerRate) * 0.15) + this.spinnerFlash * 2;
+
+    // 重力風暴：格線改成洋紅色脈動
+    if (rules.wizardActive) {
+      this.floorMat.emissive.setHex(C.wizard);
+      this.floorMat.emissiveIntensity = 0.5 + 0.6 * pulse;
+    } else {
+      this.floorMat.emissive.setHex(C.grid);
+      this.floorMat.emissiveIntensity = 0.9;
+    }
     this.drainFlash = Math.max(0, this.drainFlash - frameDt);
     // 平常很暗，只在落球時閃一下（drainFlash 0.5 秒內衰減）
     this.drainGlow.opacity = 0.1 + this.drainFlash;

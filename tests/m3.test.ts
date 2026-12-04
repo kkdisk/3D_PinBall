@@ -36,6 +36,10 @@ class Host implements RulesHost {
   scheduleServe(delay: number, arm: boolean) {
     this.serves.push({ delay, arm });
   }
+  locks: number[] = [];
+  lockBall(ball: number) {
+    this.locks.push(ball);
+  }
   releaseExtraBall() {
     this.releases++;
   }

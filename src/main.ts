@@ -151,6 +151,12 @@ async function main() {
       case 'feedRight':
         game.devPlace(cfg.dev.feed[a === 'feedLeft' ? 'left' : 'right'], [0, 0]);
         break;
+      case 'lightLock':
+        game.devLightLock();
+        break;
+      case 'wizard':
+        game.devWizard();
+        break;
       case 'lightAll':
         game.devLightAll();
         break;
@@ -220,6 +226,7 @@ async function main() {
       <kbd>←</kbd>/<kbd>Z</kbd> 左擋板　<kbd>→</kbd>/<kbd>/</kbd> 右擋板<br>
       <kbd>空白鍵</kbd> 按住蓄力、放開發球<br>
       <span class="dim">技巧路線：適中力道（約 ${skLo}–${skHi} cm/s）</span><br>
+      <span class="dim">轉輪轉滿 → 打左環形高架鎖球；鎖 2 顆 → 三球</span><br>
       <kbd>↑</kbd> 搖檯　<kbd>A</kbd>/<kbd>D</kbd> 往左／右搖 <span class="dim">（太頻繁會傾斜）</span><br>
       <kbd>M</kbd> 靜音　<kbd>H</kbd> 隱藏說明　<kbd>Enter</kbd> 再玩一局
       ${
@@ -227,6 +234,7 @@ async function main() {
           ? `<div class="batch"><span class="dim">開發：</span><kbd>R</kbd> 重設球 <kbd>N</kbd> 新局
              <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 固定發球 <kbd>T</kbd> 高速球<br>
              <kbd>4</kbd>/<kbd>5</kbd> 高架測試球 <kbd>6</kbd>/<kbd>7</kbd> 內回球道送球 <kbd>L</kbd> 三燈全亮<br>
+             <kbd>K</kbd> 鎖球燈亮 <kbd>G</kbd> 重力風暴<br>
              <kbd>B</kbd> 高速批次 <kbd>C</kbd> 碰撞體 <kbd>\`</kbd> 開發面板</div>`
           : `<br><span class="dim"><kbd>\`</kbd> 開發面板</span>`
       }`;
@@ -243,7 +251,7 @@ async function main() {
   let prevMbStarts = 0;
   let prevState = game.rules.state;
   // M3：用統計數字的變化觸發音效（規則層不碰音效）
-  const prevM3 = { missions: 0, extra: 0, saves: 0, warns: 0, tilts: 0, combo: 0 };
+  const prevM3 = { missions: 0, extra: 0, saves: 0, warns: 0, tilts: 0, combo: 0, locks: 0, mb3: 0, wizards: 0, wizardBonus: 0 };
 
   function sounds(newEvents: typeof game.history) {
     const sim = game.sim;
@@ -274,6 +282,9 @@ async function main() {
         case 'drain':
           sfx.play('drain');
           break;
+        case 'spinner':
+          sfx.play('spinner', e.spins / 8);
+          break;
       }
     }
     const st = game.rules.stats;
@@ -287,6 +298,14 @@ async function main() {
     if (st.ballSaves > prevM3.saves) sfx.play('ballSave');
     if (st.tiltWarnings > prevM3.warns) sfx.play('tiltWarn');
     if (st.tilts > prevM3.tilts) sfx.play('tilt');
+    if (st.multiball3Starts > prevM3.mb3) sfx.play('multiball3');
+    else if (st.locks > prevM3.locks) sfx.play('lock');
+    if (st.wizardStarts > prevM3.wizards) sfx.play('wizardStart');
+    if (st.wizardBonus > prevM3.wizardBonus) sfx.play('wizardEnd');
+    prevM3.locks = st.locks;
+    prevM3.mb3 = st.multiball3Starts;
+    prevM3.wizards = st.wizardStarts;
+    prevM3.wizardBonus = st.wizardBonus;
     prevM3.missions = st.missionsCompleted;
     prevM3.extra = st.extraBalls;
     prevM3.saves = st.ballSaves;
@@ -340,9 +359,12 @@ async function main() {
   function updateScore() {
     const r = game.rules;
     const sim = game.sim;
-    const mult = r.multiplier(game);
     const lamps = r.lights.map((l) => `<span class="lamp ${l ? 'lit' : ''}"></span>`).join('');
-    const mb = r.multiball ? `<span class="mb">雙球 ×${mult}</span>` : '';
+    const mbx = r.multiballX(game);
+    const mb = r.multiball ? `<span class="mb">${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}</span>` : '';
+    const L = cfg.rules.lock;
+    const lockLamps = Array.from({ length: L.locksForMultiball }, (_, i) => `<span class="lamp lock ${i < r.locked ? 'lit' : ''}"></span>`).join('');
+    const lock = `<span>鎖 ${lockLamps}${r.lockLit ? '<b class="locklit">亮</b>' : ''}</span>`;
     const pops = r.popups
       .slice(-2)
       .map((p) => `<div>${p.text}${p.points ? ` +${p.points.toLocaleString()}` : ''}</div>`)
@@ -351,7 +373,7 @@ async function main() {
     const hint = ready ? `<div class="hint">${touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射'}</div>` : '';
     const html = `
       <div class="pts">${r.score.toLocaleString()}</div>
-      <div class="row"><span>球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}</span><span>燈 ${lamps}</span>${mb}<span class="best">最高 ${r.best.toLocaleString()}</span></div>
+      <div class="row"><span>球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}</span><span>燈 ${lamps}</span>${lock}${mb}<span class="best">最高 ${r.best.toLocaleString()}</span></div>
       ${statusRow()}
       ${hint}<div class="popups">${pops}</div>`;
     if (html !== lastScoreHtml) {
@@ -367,7 +389,7 @@ async function main() {
         ? `<div class="card"><div class="title">GAME OVER</div><div class="pts">${r.score.toLocaleString()}</div>
            ${record ? '<div class="record">新紀錄！</div>' : ''}
            <div class="dim">最高分 ${r.best.toLocaleString()}</div>
-           <div class="summary">任務 ${r.stats.missionsCompleted}　結算 +${r.stats.bonusTotal.toLocaleString()}　最多連續 ×${Math.max(1, r.stats.maxCombo)}${r.stats.extraBalls ? '　加球 ' + r.stats.extraBalls : ''}</div>
+           <div class="summary">任務 ${r.stats.missionsCompleted}　結算 +${r.stats.bonusTotal.toLocaleString()}${r.stats.multiball3Starts ? '　三球 ' + r.stats.multiball3Starts : ''}${r.stats.wizardStarts ? '　風暴 +' + r.stats.wizardBonus.toLocaleString() : ''}　最多連續 ×${Math.max(1, r.stats.maxCombo)}${r.stats.extraBalls ? '　加球 ' + r.stats.extraBalls : ''}</div>
            <button type="button">再玩一局${touch.active ? '' : '（Enter）'}</button></div>`
         : '';
     if (overHtml !== lastOver) {
@@ -381,6 +403,8 @@ async function main() {
   function statusRow(): string {
     const r = game.rules;
     if (r.state !== 'playing') return '';
+    if (r.wizardActive)
+      return `<div class="row status"><span class="wizard">${cfg.rules.wizard.label} ×${cfg.rules.wizard.multiplier}　${Math.ceil(r.wizardRemaining)}s　+${r.wizardScore.toLocaleString()}</span></div>`;
     if (r.tilted) return `<div class="row status"><span class="tilt">TILT 傾斜 — 擋板鎖住，等球落下</span></div>`;
     const m = r.mission;
     const parts = [

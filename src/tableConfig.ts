@@ -282,6 +282,24 @@ export const tableConfig = {
     speedHint: [184, 220] as readonly [number, number],
   },
 
+  /**
+   * 轉輪（spinner）：中央通道（兩條高架上坡之間、目標下方）的一片轉片。
+   * 沒有碰撞體（球直接穿過，不會造成卡球）；球心在下層（y < maxBallY）穿過 z = z、x ∈ [x0, x1] 的線段即算一次通過。
+   * 轉幾圈 = 穿越時沿 z 的速度 / speedPerSpin（至少 1、最多 maxSpins）；同一顆球 cooldown 秒內不重複算。
+   */
+  spinner: {
+    z: -6,
+    x0: -6.1,
+    x1: 0.9,
+    maxBallY: 3,
+    speedPerSpin: 25,
+    maxSpins: 16,
+    cooldown: 0.25,
+    /** 畫面：轉片高度、轉速衰減（每秒乘上此值） */
+    flapHeight: 3.2,
+    spinDecay: 0.25,
+  },
+
   /** 中央落球口：球中心越過此 z 即算落球 */
   drain: {
     lineZ: 46.5,
@@ -291,10 +309,26 @@ export const tableConfig = {
   /** 一局的規則與分數（gameRules 讀取） */
   rules: {
     ballsPerGame: 3,
-    scores: { bumper: 100, target: 500, ramp: 1000, skillShot: 500 },
+    scores: { bumper: 100, target: 500, ramp: 1000, skillShot: 500, spinnerPerSpin: 30, lock: 2000 },
     /** 雙球：從左內回球道（側道）放出第二顆球的位置 */
     multiballRelease: [-22.8, 27] as Vec2,
+    /** 三球：另外兩顆依序從這些位置放出（左、右內回球道底） */
+    multiballReleases: [
+      [-22.8, 27],
+      [17.8, 27],
+    ] as readonly Vec2[],
     multiballMultiplier: 2,
+    /**
+     * 鎖球（虛擬鎖）：轉輪累積 spinsToLight 圈 → 鎖球燈亮；燈亮時完成左環形高架 → 鎖住這顆球（收走）、
+     * 重新送一顆球到發射道。鎖滿 locksForMultiball 顆時不收球，直接放出被鎖的球 → 三球（3 顆在檯 ×3）。
+     * 鎖住的球跨球輪保留；雙球／三球期間不能鎖；每次鎖球後要再轉滿才會再亮。
+     */
+    lock: { spinsToLight: 20, locksForMultiball: 2, serveDelay: 1.0, multiball3Multiplier: 3 },
+    /**
+     * 終極模式「重力風暴」：完成全部任務（一輪）後開始，持續 seconds 秒：所有得分 ×multiplier、全程球保護；
+     * 結束時依期間得分給 completionBonusRate 的獎勵。之後任務從頭再來。
+     */
+    wizard: { seconds: 30, multiplier: 3, completionBonusRate: 0.5, label: '重力風暴' },
     /**
      * 球保護：球從發射道進場後 seconds 秒內（模擬時間）全部落下，不扣球輪、重新送球。
      * 每個球輪只保護一次；搖檯傾斜時無效。
@@ -319,6 +353,7 @@ export const tableConfig = {
         { id: 'both-ramps', kind: 'ramps', n: 1, label: '左右高架各一次' },
         { id: 'bumpers', kind: 'bumper', n: 10, label: '彈跳柱 10 次' },
         { id: 'combo2', kind: 'combo', n: 2, label: '連續高架 ×2' },
+        { id: 'spins', kind: 'spin', n: 25, label: '轉輪 25 圈' },
         { id: 'targets', kind: 'target', n: 5, label: '打中目標 5 次' },
         { id: 'left3', kind: 'ramp:left', n: 3, label: '左環形高架 3 次' },
         { id: 'combo3', kind: 'combo', n: 3, label: '連續高架 ×3' },
@@ -327,7 +362,7 @@ export const tableConfig = {
     /** 加球：本局完成第 atMission 個任務時多給一個球輪（每局最多 maxPerGame 次） */
     extraBall: { atMission: 2, maxPerGame: 1 },
     /** 球輪結算（倍率前）：每次彈跳柱 / 目標 / 高架 / 技巧路線的加分，再乘結算倍率；傾斜時歸零 */
-    endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200 },
+    endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200, spin: 5, lock: 500 },
   },
 
   physics: {

@@ -71,6 +71,24 @@ async function waitSim(page, sec) {
   const t0 = (await st(page)).t;
   await waitFor(page, (x) => x.t >= t0 + sec, 60000);
 }
+/**
+ * 在頁面裡直接推進模擬（用目前的輸入狀態），直到條件成立或超過 maxSec（模擬秒）。
+ * 不靠畫面幀率：機器負載高時軟體渲染可能只有個位數 fps，又不追補長間隔，模擬會比牆鐘慢幾十倍。
+ * 按鍵仍用真的鍵盤；真實主迴圈的時間行為由 test:m2 與冒煙測試驗。
+ */
+async function runUntil(page, cond, maxSec) {
+  await page.evaluate(
+    ({ src, maxSec }) => {
+      const g = window.__gs;
+      const f = new Function('g', `return (${src})(g)`);
+      const n = Math.round(maxSec * 120);
+      for (let i = 0; i < n && !f(g); i++) g.game.step(g.input.controls());
+    },
+    { src: cond.toString(), maxSec },
+  );
+  await sleep(300); // 讓分數列跟上一幀
+  return st(page);
+}
 async function open(page) {
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -92,22 +110,28 @@ async function desktop(browser, channel) {
   check('狀態列：任務、進度、結算倍率', /任務 左右高架各一次 0\/1/.test(s.hud) && s.hud.includes('結算 ×1'), s.hud);
 
   // --- 球保護：真的發球 → 進場出現保護 → 落球不扣球 ---
+  // 真的按住空白鍵：蓄力靠模擬時間累積，按住期間也推進模擬
   await page.keyboard.down('Space');
-  await waitFor(page, (x) => x.charge >= 0.45, 6000);
+  await waitFor(page, (x) => x.charge > 0, 10000);
+  await runUntil(page, (g) => g.sim.charge >= 0.45, 2);
   await page.keyboard.up('Space');
-  s = await waitFor(page, (x) => x.saveActive, 20000);
+  await waitFor(page, (x) => x.phase !== 'ready', 10000);
+  s = await runUntil(page, (g) => g.rules.saveActive, 5);
+  if (!s.saveActive) s = null;
   check('空白鍵發球進場 → 開始球保護，狀態列顯示倒數', !!s && /保護 \d+s/.test(s.hud), s?.hud ?? '逾時');
   await page.evaluate(() => window.__gs.game.devPlace([-2.6, 40], [0, 60]));
-  s = await waitFor(page, (x) => x.stats.ballSaves === 1 && x.phase === 'ready', 30000);
+  s = await runUntil(page, (g) => g.rules.stats.ballSaves === 1 && !!g.sim.readyBall, 5);
+  if (!(s.stats.ballSaves === 1 && s.phase === 'ready')) s = null;
   await page.screenshot({ path: `test-results/m3-${channel}-01-ball-save.png` });
   check('保護中落球 → 不扣球輪、回到待發、只保護一次', !!s && s.ball === 1 && s.stats.ballsLost === 0 && !s.saveActive,
     s ? `ball=${s.ball} saves=${s.stats.ballSaves} lost=${s.stats.ballsLost}` : '逾時');
 
   // --- 任務 1：左右高架各一次（高架測試球 4、5）---
-  await page.keyboard.press('Digit4');
-  await waitFor(page, (x) => (x.stats.rampCompletions.left ?? 0) >= 1, 30000);
-  await page.keyboard.press('Digit5');
-  s = await waitFor(page, (x) => x.missionsDone >= 1 && x.hud.includes('結算 ×2'), 30000);
+  await page.evaluate(() => window.__gs.action('rampLeft')); // 同 4 鍵
+  await runUntil(page, (g) => (g.rules.stats.rampCompletions.left ?? 0) >= 1, 10);
+  await page.evaluate(() => window.__gs.action('rampRight')); // 同 5 鍵
+  await runUntil(page, (g) => g.rules.missionsDone >= 1, 10);
+  s = await waitFor(page, (x) => x.missionsDone >= 1 && x.hud.includes('結算 ×2'), 10000);
   await page.screenshot({ path: `test-results/m3-${channel}-02-mission.png` });
   check('左右高架各完成一次 → 任務完成、結算 ×2、換下一個任務', !!s && s.bonusX === 2 && s.hud.includes('結算 ×2') && s.hud.includes('彈跳柱 10 次'),
     s ? s.hud : '逾時');
@@ -124,23 +148,25 @@ async function desktop(browser, channel) {
   // --- 傾斜：真的連按 ↑（每次等過搖檯冷卻）直到 TILT ---
   // 按住左擋板，從左內回球道送一顆球下來停在擋板上（在檯上才能搖，也不會中途落球）
   await page.keyboard.down('ArrowLeft');
-  await page.keyboard.press('Digit6');
-  await waitSim(page, 1.5);
+  await waitFor(page, (x) => x.pressed[0], 10000);
+  await page.evaluate(() => window.__gs.action('feedLeft')); // 同 6 鍵
+  await runUntil(page, () => false, 1.5);
   for (let i = 0; i < 8; i++) {
-    const x = await st(page);
-    if (x.tilted) break;
+    const n0 = (await st(page)).nudges;
     await page.keyboard.press('ArrowUp');
-    await waitSim(page, 0.65);
+    // 等這一幀處理完按鍵（搖檯生效）；生效後立刻看是否已 TILT
+    const x = await waitFor(page, (y) => y.nudges > n0 || y.tilted, 10000);
+    if (x?.tilted) break;
+    await runUntil(page, () => false, 0.65); // 等過搖檯冷卻（左擋板持續按著接球）
   }
   // 左擋板一直按著：TILT 後立刻檢查（球很快會滾落，下一球輪就會解除傾斜）
-  await waitSim(page, 0.05);
   const lockState = await st(page);
   const nudgesBefore = lockState.nudges;
   await page.keyboard.press('ArrowUp');
-  await waitSim(page, 0.05);
+  await sleep(600);
   const afterNudge = await st(page);
   await page.keyboard.up('ArrowLeft');
-  s = await st(page);
+  s = lockState;
   const warned = s.stats.tiltWarnings;
   check('連續搖檯 → 先警告再 TILT，狀態列顯示', s.tilted && warned === 2 && s.hud.includes('TILT'), `warnings=${warned} tilted=${s.tilted} | ${s.hud}`);
   await page.screenshot({ path: `test-results/m3-${channel}-03-tilt.png` });
@@ -149,13 +175,16 @@ async function desktop(browser, channel) {
     `tilted=${lockState.tilted}/${afterNudge.tilted} pressed=${lockState.pressed[0]} nudges ${nudgesBefore}→${afterNudge.nudges}`);
   const ball0 = s.ball;
   const score0 = s.score;
-  s = await waitFor(page, (x) => x.ball === ball0 + 1 && x.phase === 'ready', 60000);
+  s = await runUntil(page, (g) => !!g.sim.readyBall && g.rules.ball > 1 && !g.rules.tilted, 10);
+  if (!(s.ball === ball0 + 1 && s.phase === 'ready')) s = null;
   check('TILT 的球落下 → 扣一球、沒有結算、下一球恢復正常', !!s && !s.tilted && s.lastBonus?.tilted === true && s.score === score0,
     s ? `ball=${s.ball} lastBonus=${JSON.stringify(s.lastBonus)} score ${score0}→${s.score}` : '逾時');
 
   // --- 一般落球有結算：高架測試球完成一趟後落下（devPlace 不觸發球保護）---
-  await page.keyboard.press('Digit4');
-  s = await waitFor(page, (x) => x.ball === ball0 + 2 && x.phase === 'ready', 60000);
+  await page.evaluate(() => window.__gs.action('rampLeft')); // 同 4 鍵
+  const target = ball0 + 2;
+  s = await runUntil(page, new Function('g', `return g.rules.ball === ${target} && !!g.sim.readyBall`), 15);
+  if (!(s.ball === target && s.phase === 'ready')) s = null;
   check('一般落球 → 球輪結算（次數 × 加分 × 倍率）加到分數', !!s && s.lastBonus && !s.lastBonus.tilted && s.lastBonus.total > 0 && s.lastBonus.x === 3,
     s ? JSON.stringify(s.lastBonus) : '逾時');
 
@@ -164,7 +193,8 @@ async function desktop(browser, channel) {
     window.__gs.rules.ball = window.__gs.rules.totalBalls;
   });
   await page.evaluate(() => window.__gs.game.devPlace([-2.6, 40], [0, 60]));
-  s = await waitFor(page, (x) => x.state === 'gameOver', 60000);
+  s = await runUntil(page, (g) => g.rules.state === 'gameOver', 5);
+  if (s.state !== 'gameOver') s = null;
   const overText = await page.evaluate(() => document.getElementById('over').textContent.replace(/\s+/g, ' '));
   await page.screenshot({ path: `test-results/m3-${channel}-04-game-over.png` });
   check('結束畫面顯示任務數、結算總分、最多連續、加球', !!s && /任務 \d+/.test(overText) && overText.includes('結算 +') && overText.includes('加球 1'), overText.trim());

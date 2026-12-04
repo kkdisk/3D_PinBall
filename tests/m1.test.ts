@@ -405,6 +405,10 @@ class FakeHost implements RulesHost {
   scheduleServe() {
     this.serves++;
   }
+  locks: number[] = [];
+  lockBall(ball: number) {
+    this.locks.push(ball);
+  }
   releaseExtraBall() {
     this.releases++;
     this.onTable++;
