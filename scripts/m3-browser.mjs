@@ -132,19 +132,21 @@ async function desktop(browser, channel) {
     await page.keyboard.press('ArrowUp');
     await waitSim(page, 0.65);
   }
+  // 左擋板一直按著：TILT 後立刻檢查（球很快會滾落，下一球輪就會解除傾斜）
+  await waitSim(page, 0.05);
+  const lockState = await st(page);
+  const nudgesBefore = lockState.nudges;
+  await page.keyboard.press('ArrowUp');
+  await waitSim(page, 0.05);
+  const afterNudge = await st(page);
   await page.keyboard.up('ArrowLeft');
   s = await st(page);
   const warned = s.stats.tiltWarnings;
   check('連續搖檯 → 先警告再 TILT，狀態列顯示', s.tilted && warned === 2 && s.hud.includes('TILT'), `warnings=${warned} tilted=${s.tilted} | ${s.hud}`);
   await page.screenshot({ path: `test-results/m3-${channel}-03-tilt.png` });
-  await page.keyboard.down('ArrowLeft');
-  await waitSim(page, 0.2);
-  const lockedPressed = (await st(page)).pressed[0];
-  await page.keyboard.up('ArrowLeft');
-  const nudgesBefore = (await st(page)).nudges;
-  await page.keyboard.press('ArrowUp');
-  await waitSim(page, 0.1);
-  check('TILT 中：擋板按了不動、搖檯無效', lockedPressed === false && (await st(page)).nudges === nudgesBefore);
+  check('TILT 中：按住擋板不動、搖檯無效',
+    lockState.tilted && lockState.pressed[0] === false && afterNudge.tilted && afterNudge.nudges === nudgesBefore,
+    `tilted=${lockState.tilted}/${afterNudge.tilted} pressed=${lockState.pressed[0]} nudges ${nudgesBefore}→${afterNudge.nudges}`);
   const ball0 = s.ball;
   const score0 = s.score;
   s = await waitFor(page, (x) => x.ball === ball0 + 1 && x.phase === 'ready', 60000);
