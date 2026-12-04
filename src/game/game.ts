@@ -1,0 +1,114 @@
+/**
+ * Game：把 Simulation（物理與事件）和 GameRules（計分與球輪）接起來的薄殼。
+ * main.ts、測試、開發入口都透過它推進一局。
+ */
+import { tableConfig, type TableConfig } from '../tableConfig';
+import { Simulation, type Controls, type GameEvent } from '../sim/simulation';
+import { GameRules, type RulesHost } from './rules';
+
+const IDLE: Controls = { left: false, right: false, launch: false };
+
+export class Game implements RulesHost {
+  readonly sim: Simulation;
+  readonly rules: GameRules;
+  /** 最近處理過的遊戲事件（測試與 HUD 用） */
+  history: (GameEvent & { t: number })[] = [];
+  private serveTimer = -1;
+  private pendingReleases = 0;
+
+  constructor(cfg: TableConfig = tableConfig) {
+    this.sim = new Simulation(cfg);
+    this.rules = new GameRules(cfg);
+    this.sim.skillArmedOnServe = true;
+    this.sim.serveBall();
+  }
+
+  get cfg(): TableConfig {
+    return this.sim.cfg;
+  }
+
+  // ---- RulesHost ----
+  ballsOnTable(): number {
+    return this.sim.balls.length + this.pendingReleases + (this.serveTimer >= 0 ? 1 : 0);
+  }
+
+  ballsInPlay(): number {
+    return this.sim.balls.filter((b) => b.phase === 'play').length;
+  }
+
+  scheduleServe(delay: number, armSkill: boolean): void {
+    this.serveTimer = delay;
+    this.sim.skillArmedOnServe = armSkill;
+  }
+
+  releaseExtraBall(): void {
+    this.pendingReleases++;
+    this.tryRelease();
+  }
+
+  private tryRelease(): void {
+    while (this.pendingReleases > 0) {
+      if (!this.sim.releaseBall(this.cfg.rules.multiballRelease)) return;
+      this.pendingReleases--;
+    }
+  }
+
+  /** 新的一局 */
+  newGame(): void {
+    this.sim.removeAllBalls();
+    this.rules.reset();
+    this.serveTimer = -1;
+    this.pendingReleases = 0;
+    this.history = [];
+    this.sim.skillArmedOnServe = true;
+    this.sim.serveBall();
+  }
+
+  /** 開發用：把球重設回發射道，不扣球輪、不動分數 */
+  devResetBall(): void {
+    this.sim.removeAllBalls();
+    this.pendingReleases = 0;
+    this.serveTimer = -1;
+    this.rules.multiball = false;
+    this.sim.serveBall();
+  }
+
+  /** 搖檯（遊戲結束後無效） */
+  nudge(dir: 'up' | 'left' | 'right'): boolean {
+    if (this.rules.state !== 'playing') return false;
+    return this.sim.nudge(dir);
+  }
+
+  /** 開發用：清掉場上的球，在指定位置放一顆場上的球（不扣球輪；分數照常計） */
+  devPlace(pos: readonly [number, number], vel: readonly [number, number]): void {
+    this.pendingReleases = 0;
+    this.serveTimer = -1;
+    this.rules.multiball = false;
+    const r = this.cfg.ball.radius;
+    this.sim.placeInPlay({ x: pos[0], y: r, z: pos[1] }, { x: vel[0], y: 0, z: vel[1] });
+  }
+
+  /** 開發用：三個目標燈全亮（雙球中不動作） */
+  devLightAll(): void {
+    if (!this.rules.multiball) this.rules.lights = this.rules.lights.map(() => true);
+  }
+
+  step(controls: Controls = IDLE): void {
+    const c = this.rules.state === 'gameOver' ? { ...controls, launch: false } : controls;
+    this.sim.step(c);
+    for (const e of this.sim.takeGameEvents()) {
+      this.history.push({ ...e, t: this.sim.time });
+      if (this.history.length > 500) this.history.shift();
+      this.rules.handle(e, this);
+    }
+    if (this.pendingReleases > 0) this.tryRelease();
+    if (this.serveTimer >= 0) {
+      this.serveTimer -= this.sim.dt;
+      if (this.serveTimer < 0) {
+        this.serveTimer = -1;
+        if (this.rules.state === 'playing') this.sim.serveBall();
+      }
+    }
+    this.rules.tick(this.sim.dt);
+  }
+}

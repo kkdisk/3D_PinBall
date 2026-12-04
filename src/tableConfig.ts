@@ -1,0 +1,367 @@
+/**
+ * tableConfig — 所有尺寸、物理、鏡頭、擋板、發射、高架、計分、測試參數集中在這裡。
+ *
+ * 座標系（桌面座標 / table frame，物理與畫面共用）：
+ *   單位：公分 (cm)；時間：秒；質量：公克（由密度推算）。
+ *   +X 往右、+Y 垂直桌面向上、+Z 朝玩家（桌面下方 / 擋板那端）。
+ *   原點在桌面中心、桌面表面 (y = 0)。
+ *
+ * 物理世界不旋轉幾何體，而是把重力依坡度拆成「垂直桌面」與「沿桌面往 +Z」兩個分量；
+ * 畫面則把整個桌面群組繞 X 軸傾斜同一角度。兩邊讀同一份參數，不會各自硬編碼。
+ */
+
+export type Vec2 = readonly [x: number, z: number];
+/**
+ * 高架控制點：x, z, 桌面上高度 y（路面頂面）。
+ * 兩端要埋到桌面下約 2 cm：Rapier 的預測接觸會把快速滾過的球「提早」推離附近的網格稜線，
+ * 稜線太靠近桌面時球會在入口被彈飛。
+ */
+export type RampPoint = readonly [x: number, z: number, y: number];
+
+export const tableConfig = {
+  units: { name: 'cm', unitsPerMeter: 100 },
+
+  /** 桌面外框（內側淨空） */
+  table: {
+    width: 52, // x ∈ [-26, 26]
+    length: 104, // z ∈ [-52, 52]
+    slopeDeg: 7, // 坡度：越大球越快往下
+    gravity: 981, // cm/s²（真實重力）
+    wallThickness: 2,
+    wallHeight: 6, // 分隔牆、擋塊、閘門等下層牆
+    outerWallHeight: 12, // 外框與上方圓角：與玻璃同高，高架上飛出的球不會越過外框
+    glassHeight: 12, // 玻璃（頂蓋碰撞體）底面高度；高於高架護欄
+    /** 上方兩個圓角半徑 */
+    topRightArcRadius: 14,
+    topLeftArcRadius: 12,
+    arcSegments: 18,
+  },
+
+  ball: {
+    radius: 1.35, // 27 mm 鋼珠
+    density: 7.8, // g/cm³
+    friction: 0.15,
+    restitution: 0.35,
+    linearDamping: 0.02,
+    angularDamping: 0.1,
+    /** 判定「卡死」：在場上且速度低於此值超過 stuckSeconds */
+    stuckSpeed: 1.0,
+    stuckSeconds: 4,
+    /** 球心高於此值視為在上層（高架上），用來檢查「上層球誤撞下層物件」 */
+    // 高架薄板段路面 ≥ ramps.solidBelowY (5)，球心 ≥ 6.35；下層球彈跳偶爾會到 4 多，所以取 5.5
+    upperLayerY: 5.5,
+    /** 球與物件的接觸距離小於此值才算「真的碰到」（Rapier 的預測接觸不算） */
+    touchDistance: 0.08,
+  },
+
+  /** 牆、護欄共用材質 */
+  wallMaterial: { friction: 0.1, restitution: 0.45 },
+
+  /** 右側獨立發射道 */
+  launchLane: {
+    innerWidth: 4.2, // 球道淨寬（球徑 2.7）
+    separatorThickness: 1,
+    /** 分隔牆高度：高於球徑，但低於右直坡回落段路面（避免高架上的球擦到下層牆） */
+    separatorHeight: 4.5,
+    separatorTopZ: -30, // 分隔牆上端（越負越靠上）
+    stopperZ: 48.6, // 擋塊（柱塞頭）中心 z；待發球位置由此推算
+    stopperThickness: 1.2,
+    /** 單向閘：球離開發射道後啟用，從右牆 (z = gateRightZ) 斜到分隔牆頂，避免回流進發射道 */
+    gateRightZ: -37,
+    gateThickness: 0.8,
+    /** 球中心 x 小於此值且 z 小於 exitZ 時，視為已離開發射道 */
+    exitX: 20.0,
+    exitZ: -28,
+  },
+
+  /** 空白鍵蓄力發射 */
+  plunger: {
+    chargeSeconds: 1.0, // 0 → 滿蓄力所需時間
+    minSpeed: 110, // 蓄力 ~0 時出球速度 (cm/s)
+    maxSpeed: 340, // 滿蓄力出球速度 (cm/s)
+    /** 「回到待發」判定：在發射道底部且速度低於此值 */
+    readySpeed: 4,
+    pullbackVisual: 3.5, // 柱塞後拉畫面距離
+  },
+
+  /** 擋板（左擋板定義，右擋板自動鏡射） */
+  flipper: {
+    leftPivot: [-11.6, 40.5] as Vec2,
+    length: 7.6,
+    pivotRadius: 1.25,
+    tipRadius: 0.65,
+    height: 2.6, // 垂直桌面厚度
+    baseY: 0.05,
+    restAngleDeg: 30, // 靜止：往右下 30°（角度在 XZ 平面，+Z 為下）
+    activeAngleDeg: -26, // 舉起：往右上 26°
+    upSpeedDeg: 2000, // 舉起角速度上限 (°/s)
+    downSpeedDeg: 900, // 落下角速度上限 (°/s)
+    friction: 0.25,
+    restitution: 0.25,
+  },
+
+  /** 左右導向護欄（從側牆斜向擋板樞軸） */
+  guides: {
+    left: { from: [-26, 28.5] as Vec2, to: [-13.1, 39.0] as Vec2 },
+    thickness: 1.2,
+  },
+
+  /**
+   * 內回球道：高架回落用的封閉球道（只能從上方的高架進入），出口接導向護欄 → 擋板。
+   * cap 是球道上端的斜擋（高度低於高架底面），讓沿側牆滾下的下層球滑回主場。
+   */
+  inlanes: {
+    wallHeight: 4,
+    wallThickness: 0.8,
+    /** 內牆下端離導向護欄留多少（沿 z），讓球從球道底部沿護欄滾向擋板 */
+    exitGap: 5,
+    left: { innerX: -20.0, capOuterZ: 7, capInnerZ: 10 },
+    right: { innerX: 15.0, capOuterZ: 7, capInnerZ: 10 },
+  },
+
+  /** 彈跳柱（三顆，中央） */
+  bumpers: {
+    positions: [
+      // 頂部、技巧球道出口下方的三角形（兩側與高架護欄的縫小於球徑，球不會卡進去）
+      [-6.2, -30],
+      [1.0, -30],
+      [-2.6, -37],
+    ] as readonly Vec2[],
+    radius: 1.8,
+    height: 3.2,
+    restitution: 0.6,
+    kickSpeed: 170, // 碰撞後徑向最低出射速度 (cm/s)
+    cooldown: 0.12, // 同一顆球對同一顆柱的最短計分間隔
+    /** 球一直貼著柱子（沒有新的接觸開始）超過這麼久就再踢一次，只踢不計分，避免卡在柱邊 */
+    rekickAfter: 0.25,
+  },
+
+  /** 亮燈目標（三個，最上方；面朝 +Z，yaw 讓左右兩個略朝向對角擋板） */
+  targets: {
+    items: [
+      // 兩條高架上坡段之間、彈跳柱區下方；中間兩道縫 3.6 cm 讓上方掉下來的球通過
+      // guard：目標背後的斜擋，讓從上方掉下來的球滑向中間的縫（toRight / toLeft 往該側滑並封住與高架護欄的窄縫；split 兩側分流）
+      { position: [-8.6, -19] as Vec2, yawDeg: 6, guard: 'toRight' },
+      { position: [-2.6, -20] as Vec2, yawDeg: 0, guard: 'split' },
+      { position: [3.4, -19] as Vec2, yawDeg: -6, guard: 'toLeft' },
+    ] as readonly { position: Vec2; yawDeg: number; guard: 'toRight' | 'toLeft' | 'split' }[],
+    /** 背後斜擋：往後延伸深度；單向斜擋往外延伸到碰到高架護欄（封住比球徑窄、會卡球的縫） */
+    guardDepth: 2.4,
+    guardOuterExtend: 0.8,
+    width: 2.4,
+    depth: 0.8,
+    height: 3.0,
+    /** 有效撞擊：撞擊前球速在目標法向的分量至少這麼大 */
+    minImpactSpeed: 25,
+    cooldown: 0.3,
+  },
+
+  /** 中央分流塊（導向護欄）：把從彈跳柱掉下來的球分向兩側擋板，避免直落中央 */
+  splitter: {
+    // 關閉：會擋住擋板往上打目標的中央射線
+    enabled: false,
+    apex: [-2.6, 3] as Vec2,
+    halfWidth: 1.8,
+    depth: 3.2,
+    height: 3,
+  },
+
+  /** 高架（兩條，皆為實體 3D 路面＋護欄） */
+  ramps: {
+    width: 4.4, // 路面淨寬（球徑 2.7）
+    mouthWidth: 6.2, // 入口喇叭口寬（與內回球道牆之間要留 ≥ 3 cm，免得形成卡球的窄縫）
+    mouthFlareLength: 9,
+    railHeight: 3.8, // 護欄高出路面；最高處護欄頂到玻璃 (12) 的縫小於球徑，球飛不出高架
+    railThickness: 0.4,
+    slabThickness: 0.5,
+    /**
+     * 落地實心段：入口坡整段（從起點算 solidHead 公分，一直到 U 形迴轉前）與回落段（後半段路面低於 solidBelowY）。
+     * 其餘是薄板，下層球可從底下通過。薄板與實心的交界放在球平穩滾動的平坦處，避免高速落坡時被交界處的底面干擾。
+     */
+    solidBelowY: 5.0,
+    sampleStep: 1.0,
+    /** 入口實心段背面的三角導流塊 */
+    deflectorLength: 4.5,
+    deflectorHeight: 4.0,
+    friction: 0.08,
+    restitution: 0.2,
+    /** 判定閘：入口在路面高度到 entryY 處；出口在回落段高度降到 exitY 處；中點取路徑最高處（z 最小） */
+    entryY: 1.2,
+    exitY: 0.8,
+    items: [
+      {
+        id: 'left',
+        name: '左環形高架',
+        returnSide: 'left',
+        solidHead: 40,
+        // 入口斜向對準對側擋板射線 → 直上 → 半徑 5 的 U 形迴轉（圓心 -18,-30）→ 沿左牆高架回落 → 左內回球道
+        points: [
+          [-8.7, 14, -2.2],
+          [-10.3, 10, -0.9],
+          [-12, 6, -0.1],
+          [-12.9, 2, 0.25],
+          [-13, -2, 0.6],
+          [-13, -5, 1.1],
+          [-13, -9, 2],
+          [-13, -13, 3.2],
+          [-13, -17, 4.3],
+          [-13, -21, 5.2],
+          [-13, -25, 5.7],
+          [-13, -30, 5.8],
+          [-14.46, -33.54, 5.8],
+          [-18, -35, 5.8],
+          [-21.54, -33.54, 5.8],
+          [-23, -30, 5.8],
+          [-23, -18, 5.6],
+          [-23, -4, 5.4],
+          [-23, 6, 5.2],
+          [-23, 11, 5],
+          [-23, 15, 3.4],
+          [-23, 19, 1.4],
+          [-23, 22, 0.25],
+          [-23, 24, 0],
+          [-23, 26, -1.6],
+          [-23, 28, -4],
+        ] as readonly RampPoint[],
+      },
+      {
+        id: 'right',
+        name: '右直坡',
+        returnSide: 'right',
+        solidHead: 40,
+        // 入口斜向對準對側擋板射線 → 直上 → 半徑 5 的 U 形迴轉（圓心 13,-30）→ 沿分隔牆高架回落 → 右內回球道
+        points: [
+          [3.5, 14, -2.2],
+          [5.1, 10, -0.9],
+          [6.8, 6, -0.1],
+          [7.7, 2, 0.25],
+          [8, -2, 0.6],
+          [8, -5, 1.1],
+          [8, -9, 2],
+          [8, -13, 3.2],
+          [8, -17, 4.3],
+          [8, -21, 5.2],
+          [8, -25, 5.7],
+          [8, -30, 5.8],
+          [9.46, -33.54, 5.8],
+          [13, -35, 5.8],
+          [16.54, -33.54, 5.8],
+          [18, -30, 5.8],
+          [18, -18, 5.6],
+          [18, -4, 5.4],
+          [18, 6, 5.2],
+          [18, 11, 5],
+          [18, 15, 3.4],
+          [18, 19, 1.4],
+          [18, 22, 0.25],
+          [18, 24, 0],
+          [18, 26, -1.6],
+          [18, 28, -4],
+        ] as readonly RampPoint[],
+      },
+    ],
+  },
+
+  /**
+   * 技巧路線：發球後第一件事就是由上往下穿過頂部的技巧球道（兩根短柱之間）才算完成。
+   * 判定只看路線；speedHint 是實測能進技巧道的發球速度範圍（HUD 提示與測試用）。
+   */
+  skillShot: {
+    lane: {
+      centerX: 7.5,
+      topZ: -46,
+      bottomZ: -41,
+      gap: 4.0,
+      postRadius: 0.5,
+      postHeight: 3,
+      /** 喇叭口斜牆：從柱頂往外 funnelSpread、往上 funnelRise（上緣與頂牆之間仍留 > 球徑的通道） */
+      funnelSpread: 3.5,
+      funnelRise: 2.5,
+    },
+    windowSeconds: 3.0,
+    speedHint: [184, 220] as readonly [number, number],
+  },
+
+  /** 中央落球口：球中心越過此 z 即算落球 */
+  drain: {
+    lineZ: 46.5,
+    resetDelay: 0.8, // 落球後幾秒送出下一顆球
+  },
+
+  /** 一局的規則與分數（gameRules 讀取） */
+  rules: {
+    ballsPerGame: 3,
+    scores: { bumper: 100, target: 500, ramp: 1000, skillShot: 500 },
+    /** 雙球：從左內回球道（側道）放出第二顆球的位置 */
+    multiballRelease: [-22.8, 27] as Vec2,
+    multiballMultiplier: 2,
+  },
+
+  physics: {
+    fixedDt: 1 / 120,
+    maxSubSteps: 8, // 每幀最多補幾步（8 × 1/120 s ≈ 15 fps 仍可等速）
+    maxFrameDelta: 0.1, // 單幀最長計入時間；超過（例如分頁切回）直接丟棄，不追補
+    solverIterations: 8,
+    ccd: true,
+    /**
+     * Rapier 預測接觸距離 (cm)。預設是 0.02 × lengthUnit = 2 cm，會讓快速滾動的球被前方的護欄稜線
+     * 「提早」擋下（假碰撞）；太小（< 0.15）則高速擋板會壓進球。實測 0.2–0.25 兩者皆無。
+     */
+    predictionDistance: 0.25,
+  },
+
+  camera: {
+    fovDeg: 38,
+    position: [0, 132, 104] as const,
+    lookAt: [0, -6, 3] as const,
+  },
+
+  /** 開發用：可重現的測試 */
+  /**
+   * 搖檯：一次對檯上（已離開發射道）的每顆球加一個速度變化 (cm/s)，以球受到的方向描述。
+   * 冷卻期間再按無效；M1 沒有 tilt 懲罰。
+   */
+  nudge: {
+    up: [0, -60] as Vec2, // ↑：往上檯推
+    left: [-45, -20] as Vec2, // A：往左推
+    right: [45, -20] as Vec2, // D：往右推
+    cooldown: 0.6,
+    /** 畫面晃動（純視覺） */
+    shakeCm: 0.6,
+    shakeSeconds: 0.15,
+  },
+
+  dev: {
+    /** T 鍵：由發射道以固定高速發球 */
+    highSpeedLaunch: 560,
+    /** 1/2/3 鍵：固定弱／中／滿蓄力 */
+    fixedCharges: [0.05, 0.5, 1.0] as const,
+    batchRuns: 20,
+    batchSecondsPerRun: 20,
+    /** 批次測試中自動擋板只在前幾秒出手，之後放手讓球落下（驗證落球重設） */
+    botActiveSeconds: 7,
+    /** 4 / 5 鍵：固定位置、速度直接射進左／右高架（重現高架路徑） */
+    rampShots: {
+      // 沿擋板打高架的射線（約 22°）
+      left: { pos: [-7.6, 17] as Vec2, vel: [-112, -278] as Vec2 },
+      right: { pos: [2.4, 17] as Vec2, vel: [112, -278] as Vec2 },
+    },
+    /** 6 / 7 鍵：把球放進左／右內回球道，滾到擋板上（練習瞄準） */
+    feed: {
+      left: [-22.8, 27] as Vec2,
+      right: [17.8, 27] as Vec2,
+    },
+  },
+} as const;
+
+/** 放寬成一般 number / boolean，方便測試或調參時覆寫部分欄位 */
+type Widen<T> = T extends number
+  ? number
+  : T extends boolean
+    ? boolean
+    : T extends string
+      ? string
+      : { readonly [K in keyof T]: Widen<T[K]> };
+export type TableConfig = Widen<typeof tableConfig>;
+
+export const deg = (d: number): number => (d * Math.PI) / 180;
