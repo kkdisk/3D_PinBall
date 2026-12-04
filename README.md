@@ -171,6 +171,7 @@ npm run test:browser    # 預設同時測 chrome 與 msedge，截圖與結果寫
 npm run test:m2         # M2：桌機打完一局＋手機模擬（Pixel 7、iPhone 13），需要數分鐘
 node scripts/browser-smoke.mjs http://127.0.0.1:5173/ msedge   # 只測 Edge
 node scripts/screenshot.mjs test-results/shot.png 1280 860      # 截一張目前畫面
+node scripts/ball-closeup.mjs test-results/ball                 # 開光暈、擋板接球，截全圖與球的特寫（檢查球亮度）
 ```
 
 瀏覽器測試用的是 `playwright-core` 加上**本機已安裝的** Chrome／Edge（channel 啟動，臨時 profile），不會另外下載瀏覽器，也不改系統設定。

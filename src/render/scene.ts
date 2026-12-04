@@ -148,7 +148,7 @@ export class TableRenderer {
     // 落球口：紅色發光帶
     const drainW = g.playfieldRightX + g.halfW;
     const drainL = g.halfL - cfg.drain.lineZ;
-    this.drainGlow = new THREE.MeshBasicMaterial({ color: C.drain, transparent: true, opacity: 0.35 });
+    this.drainGlow = new THREE.MeshBasicMaterial({ color: C.drain, transparent: true, opacity: 0.1 });
     const drain = new THREE.Mesh(new THREE.PlaneGeometry(drainW, drainL), this.drainGlow);
     drain.rotation.x = -Math.PI / 2;
     drain.position.set((-g.halfW + g.playfieldRightX) / 2, 0.02, cfg.drain.lineZ + drainL / 2);
@@ -303,7 +303,8 @@ export class TableRenderer {
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.ballGeo = new THREE.SphereGeometry(cfg.ball.radius, 32, 16);
-    this.ballMat = new THREE.MeshStandardMaterial({ color: 0xe8ecff, metalness: 1, roughness: 0.12, envMap: envTex, envMapIntensity: 1.2 });
+    // 亮度壓在光暈門檻附近：只留一圈細亮邊，不要整顆變成白色光團（看不清球的位置）
+    this.ballMat = new THREE.MeshStandardMaterial({ color: 0xaab2c8, metalness: 1, roughness: 0.3, envMap: envTex, envMapIntensity: 0.5 });
 
     // 碰撞體除錯線
     this.debugLines = new THREE.LineSegments(
@@ -580,7 +581,8 @@ export class TableRenderer {
       if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
     });
     this.drainFlash = Math.max(0, this.drainFlash - frameDt);
-    this.drainGlow.opacity = 0.3 + this.drainFlash;
+    // 平常很暗，只在落球時閃一下（drainFlash 0.5 秒內衰減）
+    this.drainGlow.opacity = 0.1 + this.drainFlash;
 
     // 搖檯：桌面群組依搖的方向短暫晃一下（純視覺，物理不動）
     const nd = this.cfg.nudge;
