@@ -86,37 +86,39 @@ for (const channel of channels) {
   let s = await st(page);
   check('開局：第 1 球、0 分、待發、本機沒有舊紀錄', s.ball === 1 && s.score === 0 && s.phase === 'ready' && s.best === 0, `best=${s.best}`);
 
-  // --- 用真的按鍵打完一局 3 球：空白鍵蓄力發球，球下來時輪流拍擋板 ---
+  // --- 用真的按鍵打完一局：球待發就用空白鍵蓄力發球（含 M3 球保護送回來的球），球在檯上時輪流拍擋板 ---
   const t0 = Date.now();
-  const launchedPerBall = [];
-  for (let ball = 1; ball <= 3; ball++) {
-    s = await waitFor(page, (x) => x.phase === 'ready' || x.state === 'gameOver', 30000);
-    if (!s || s.state === 'gameOver') break;
-    await page.keyboard.down('Space');
-    await waitFor(page, (x) => x.charge >= 0.35 + 0.25 * (ball - 1), 6000);
-    await page.keyboard.up('Space');
-    launchedPerBall.push(Math.round((await st(page)).counters.launches));
-    // 擋板：每 0.4 秒左右輪拍幾次（模擬玩家），直到這一球輪結束
-    const tBall = Date.now();
-    let k = 0;
-    while (Date.now() - tBall < 90000) {
-      const x = await st(page);
-      if (x.state === 'gameOver' || (x.ball > ball && x.phase === 'ready')) break;
-      if (Date.now() - tBall > 1500 && k < 12) {
-        const key = k % 2 ? 'ArrowRight' : 'ArrowLeft';
-        await page.keyboard.down(key);
-        await sleep(120);
-        await page.keyboard.up(key);
-        k++;
-      }
-      await sleep(300);
+  let launchesByKey = 0;
+  let k = 0;
+  let sinceLaunch = Date.now();
+  while (Date.now() - t0 < 300000) {
+    const x = await st(page);
+    if (x.state === 'gameOver') break;
+    if (x.phase === 'ready') {
+      await page.keyboard.down('Space');
+      await waitFor(page, (y) => y.charge >= 0.5 + 0.2 * (launchesByKey % 3), 6000);
+      await page.keyboard.up('Space');
+      // 等球真的離開待發位置（或力道不足滾回）再繼續，避免重複計數
+      await waitFor(page, (y) => y.phase !== 'ready' || y.state === 'gameOver', 5000);
+      launchesByKey++;
+      sinceLaunch = Date.now();
+      k = 0;
+      continue;
     }
+    if (Date.now() - sinceLaunch > 1500 && k < 12) {
+      const key = k % 2 ? 'ArrowRight' : 'ArrowLeft';
+      await page.keyboard.down(key);
+      await sleep(120);
+      await page.keyboard.up(key);
+      k++;
+    }
+    await sleep(300);
   }
   s = await waitFor(page, (x) => x.state === 'gameOver', 60000);
   const overText = await page.evaluate(() => document.getElementById('over').textContent ?? '');
   await page.screenshot({ path: `test-results/m2-${channel}-01-game-over.png` });
-  check('真實按鍵打完一局（3 球）→ 結束畫面顯示分數', !!s && overText.includes('GAME OVER'),
-    s ? `分數 ${s.score}、落球 ${s.counters.drains}、發球 ${s.counters.launches}、${((Date.now() - t0) / 1000).toFixed(0)} 秒` : '逾時');
+  check('真實按鍵打完一局（3 球＋球保護／加球）→ 結束畫面顯示分數', !!s && overText.includes('GAME OVER'),
+    s ? `分數 ${s.score}、落球 ${s.counters.drains}、按鍵發球 ${launchesByKey}、${((Date.now() - t0) / 1000).toFixed(0)} 秒` : '逾時');
   const final = s?.score ?? -1;
   const stored = s?.stored ? JSON.parse(s.stored) : null;
   check('最高分寫入 localStorage', !!stored && stored.best === final && final >= 0, `stored=${s?.stored}`);

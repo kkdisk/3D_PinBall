@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "node scripts/browser-smoke.mjs",
-    "test:m2": "node scripts/m2-browser.mjs"
+    "test:m2": "node scripts/m2-browser.mjs",
+    "test:m3": "node scripts/m3-browser.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

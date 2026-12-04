@@ -73,10 +73,12 @@ export class Game implements RulesHost {
     this.sim.serveBall();
   }
 
-  /** 搖檯（遊戲結束後無效） */
+  /** 搖檯（遊戲結束後、傾斜後無效）；生效時累積傾斜計量 */
   nudge(dir: 'up' | 'left' | 'right'): boolean {
-    if (this.rules.state !== 'playing') return false;
-    return this.sim.nudge(dir);
+    if (this.rules.state !== 'playing' || this.rules.tilted) return false;
+    if (!this.sim.nudge(dir)) return false;
+    this.rules.onNudge();
+    return true;
   }
 
   /** 開發用：清掉場上的球，在指定位置放一顆場上的球（不扣球輪；分數照常計） */
@@ -94,7 +96,10 @@ export class Game implements RulesHost {
   }
 
   step(controls: Controls = IDLE): void {
-    const c = this.rules.state === 'gameOver' ? { ...controls, launch: false } : controls;
+    let c = controls;
+    if (this.rules.state === 'gameOver') c = { ...c, launch: false };
+    // 傾斜：擋板失效，直到這個球輪的球全部落下
+    if (this.rules.tilted) c = { ...c, left: false, right: false };
     this.sim.step(c);
     for (const e of this.sim.takeGameEvents()) {
       this.history.push({ ...e, t: this.sim.time });

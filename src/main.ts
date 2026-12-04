@@ -220,7 +220,7 @@ async function main() {
       <kbd>←</kbd>/<kbd>Z</kbd> 左擋板　<kbd>→</kbd>/<kbd>/</kbd> 右擋板<br>
       <kbd>空白鍵</kbd> 按住蓄力、放開發球<br>
       <span class="dim">技巧路線：適中力道（約 ${skLo}–${skHi} cm/s）</span><br>
-      <kbd>↑</kbd> 搖檯　<kbd>A</kbd>/<kbd>D</kbd> 往左／右搖<br>
+      <kbd>↑</kbd> 搖檯　<kbd>A</kbd>/<kbd>D</kbd> 往左／右搖 <span class="dim">（太頻繁會傾斜）</span><br>
       <kbd>M</kbd> 靜音　<kbd>H</kbd> 隱藏說明　<kbd>Enter</kbd> 再玩一局
       ${
         devPanel
@@ -242,6 +242,8 @@ async function main() {
   let prevBallsLost = 0;
   let prevMbStarts = 0;
   let prevState = game.rules.state;
+  // M3：用統計數字的變化觸發音效（規則層不碰音效）
+  const prevM3 = { missions: 0, extra: 0, saves: 0, warns: 0, tilts: 0, combo: 0 };
 
   function sounds(newEvents: typeof game.history) {
     const sim = game.sim;
@@ -278,6 +280,19 @@ async function main() {
     if (st.multiballStarts > prevMbStarts) sfx.play('multiball');
     if (st.ballsLost > prevBallsLost && game.rules.state === 'playing') sfx.play('ballLost');
     if (game.rules.state === 'gameOver' && prevState !== 'gameOver') sfx.play('gameOver');
+    const r = game.rules;
+    if (r.combo >= 2 && r.combo > prevM3.combo) sfx.play('combo', 1 + 0.15 * (r.combo - 2));
+    if (st.missionsCompleted > prevM3.missions) sfx.play('mission');
+    if (st.extraBalls > prevM3.extra) sfx.play('extraBall');
+    if (st.ballSaves > prevM3.saves) sfx.play('ballSave');
+    if (st.tiltWarnings > prevM3.warns) sfx.play('tiltWarn');
+    if (st.tilts > prevM3.tilts) sfx.play('tilt');
+    prevM3.missions = st.missionsCompleted;
+    prevM3.extra = st.extraBalls;
+    prevM3.saves = st.ballSaves;
+    prevM3.warns = st.tiltWarnings;
+    prevM3.tilts = st.tilts;
+    prevM3.combo = r.combo;
     prevMbStarts = st.multiballStarts;
     prevBallsLost = st.ballsLost;
     prevState = game.rules.state;
@@ -336,7 +351,8 @@ async function main() {
     const hint = ready ? `<div class="hint">${touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射'}</div>` : '';
     const html = `
       <div class="pts">${r.score.toLocaleString()}</div>
-      <div class="row"><span>球 ${Math.min(r.ball, r.ballsPerGame)}/${r.ballsPerGame}</span><span>燈 ${lamps}</span>${mb}<span class="best">最高 ${r.best.toLocaleString()}</span></div>
+      <div class="row"><span>球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}</span><span>燈 ${lamps}</span>${mb}<span class="best">最高 ${r.best.toLocaleString()}</span></div>
+      ${statusRow()}
       ${hint}<div class="popups">${pops}</div>`;
     if (html !== lastScoreHtml) {
       scoreEl.innerHTML = html;
@@ -351,6 +367,7 @@ async function main() {
         ? `<div class="card"><div class="title">GAME OVER</div><div class="pts">${r.score.toLocaleString()}</div>
            ${record ? '<div class="record">新紀錄！</div>' : ''}
            <div class="dim">最高分 ${r.best.toLocaleString()}</div>
+           <div class="summary">任務 ${r.stats.missionsCompleted}　結算 +${r.stats.bonusTotal.toLocaleString()}　最多連續 ×${Math.max(1, r.stats.maxCombo)}${r.stats.extraBalls ? '　加球 ' + r.stats.extraBalls : ''}</div>
            <button type="button">再玩一局${touch.active ? '' : '（Enter）'}</button></div>`
         : '';
     if (overHtml !== lastOver) {
@@ -358,6 +375,22 @@ async function main() {
       over.classList.toggle('hidden', !overHtml);
       lastOver = overHtml;
     }
+  }
+
+  /** M3 狀態列：傾斜 > 任務進度、結算倍率、球保護倒數、警告、連續 */
+  function statusRow(): string {
+    const r = game.rules;
+    if (r.state !== 'playing') return '';
+    if (r.tilted) return `<div class="row status"><span class="tilt">TILT 傾斜 — 擋板鎖住，等球落下</span></div>`;
+    const m = r.mission;
+    const parts = [
+      `<span class="mission">任務 ${m.label} <b>${m.progress}/${m.n}</b></span>`,
+      `<span class="bx">結算 ×${r.bonusX}</span>`,
+    ];
+    if (r.saveActive) parts.push(`<span class="save">保護 ${Math.ceil(r.saveRemaining)}s</span>`);
+    if (r.tiltWarnings > 0) parts.push(`<span class="warn">警告 ${r.tiltWarnings}/${cfg.rules.tilt.warnings}</span>`);
+    if (r.combo >= 2) parts.push(`<span class="combo">連續 ×${r.combo}</span>`);
+    return `<div class="row status">${parts.join('')}</div>`;
   }
 
   function updateHud() {

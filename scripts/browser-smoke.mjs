@@ -38,6 +38,8 @@ for (const channel of channels) {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(url);
   await page.waitForFunction(() => window.__gs !== undefined, null, { timeout: 30000 });
+  // M0／M1 的「落球 → 下一球」驗收不含 M3 球保護（球保護另由 test:m3 驗）
+  await page.evaluate(() => { window.__gs.cfg.rules.ballSave.seconds = 0; });
   await page.mouse.click(640, 300);
   await sleep(500);
   check('版本', true, await page.evaluate(() => navigator.userAgent.match(/(Chrome|Edg)\/[\d.]+/g)?.join(' ')));
@@ -63,7 +65,7 @@ for (const channel of channels) {
   const geom = await page.evaluate(() => window.__gs.sim.geom.flippers.map((f) => [f.restAngle, f.activeAngle]));
   const near = (a, b) => Math.abs(a - b) < 1e-3;
   // 無頭模式用軟體 WebGL，幀率低；擋板狀態用輪詢等待，不靠固定 sleep
-  const waitAngles = async (want, ms = 2000) => {
+  const waitAngles = async (want, ms = 6000) => {
     const t0 = Date.now();
     let s;
     do {
@@ -176,7 +178,7 @@ for (const channel of channels) {
   await page.keyboard.press('Digit2');
   await waitFor((x) => x.counters.drains > c0.drains, 15000);
   // 無頭軟體渲染幀率低、模擬時間比牆鐘慢：等到送球後再多觀察一下，確認不會重複送球
-  await waitFor((x) => x.phase === 'ready', 15000);
+  await waitFor((x) => x.phase === 'ready', 30000);
   await sleep(1500);
   s = await st();
   await page.screenshot({ path: `test-results/${channel}-02-after-drain.png` });

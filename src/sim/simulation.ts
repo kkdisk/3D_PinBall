@@ -28,6 +28,8 @@ export type GameEvent =
   | { type: 'rampAbort'; ball: number; ramp: string }
   | { type: 'ramp'; ball: number; ramp: string }
   | { type: 'skillShot'; ball: number }
+  /** 球離開發射道進入主場（球保護從這裡起算） */
+  | { type: 'enterPlay'; ball: number }
   | { type: 'drain'; ball: number; escaped: boolean };
 
 export type SimEventType =
@@ -407,6 +409,7 @@ export class Simulation {
           b.phase = 'play';
           this.updateGate();
           this.log('exit-lane', b.id);
+          this.emit({ type: 'enterPlay', ball: b.id });
         } else if (pos.x > g.separatorX && pos.z > g.ballRest.z - 2.5 && speed < cfg.plunger.readySpeed) {
           // 力道不足、滾回柱塞：重新待發（技巧路線仍可用）
           b.phase = 'ready';

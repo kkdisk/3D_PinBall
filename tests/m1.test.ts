@@ -414,6 +414,11 @@ class FakeHost implements RulesHost {
 
 describe('規則（GameRules 單元）', () => {
   const sc = cfg.rules.scores;
+  // M1 計分語意：關掉 M3 的高架連續加分與球輪結算（M3 規則另有測試）
+  const m1Cfg = {
+    ...cfg,
+    rules: { ...cfg.rules, combo: { ...cfg.rules.combo, bonusPerStep: 0 }, endBonus: { bumper: 0, target: 0, ramp: 0, skillShot: 0 } },
+  } as unknown as typeof cfg;
   const ev = {
     bumper: { type: 'bumper', ball: 1, index: 0 } as GameEvent,
     target: (i: number) => ({ type: 'target', ball: 1, index: i, impact: 100 }) as GameEvent,
@@ -422,7 +427,7 @@ describe('規則（GameRules 單元）', () => {
   };
 
   it('計分：彈跳柱 100、目標 500、高架 1000、技巧 500', () => {
-    const r = new GameRules();
+    const r = new GameRules(m1Cfg);
     const h = new FakeHost();
     r.handle(ev.bumper, h);
     r.handle(ev.target(0), h);
@@ -432,7 +437,7 @@ describe('規則（GameRules 單元）', () => {
   });
 
   it('雙球：只在三燈全亮＋右坡啟動一次；啟動那次 ×1，之後雙球在檯 ×2；雙球中不累積燈；落一顆回 ×1 不扣球', () => {
-    const r = new GameRules();
+    const r = new GameRules(m1Cfg);
     const h = new FakeHost();
     r.handle(ev.ramp('right'), h); // 燈未亮
     expect(r.multiball).toBe(false);
@@ -474,7 +479,7 @@ describe('規則（GameRules 單元）', () => {
   });
 
   it('球輪結束時清掉未完成的燈', () => {
-    const r = new GameRules();
+    const r = new GameRules(m1Cfg);
     const h = new FakeHost();
     r.handle(ev.target(0), h);
     r.handle(ev.target(2), h);
@@ -485,7 +490,7 @@ describe('規則（GameRules 單元）', () => {
   });
 
   it('三球一局：第三球落下結束、顯示分數；重玩清掉狀態但保留最高分', () => {
-    const r = new GameRules();
+    const r = new GameRules(m1Cfg);
     const h = new FakeHost();
     h.onTable = 0;
     r.handle(ev.ramp('left'), h);

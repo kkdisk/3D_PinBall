@@ -295,6 +295,39 @@ export const tableConfig = {
     /** 雙球：從左內回球道（側道）放出第二顆球的位置 */
     multiballRelease: [-22.8, 27] as Vec2,
     multiballMultiplier: 2,
+    /**
+     * 球保護：球從發射道進場後 seconds 秒內（模擬時間）全部落下，不扣球輪、重新送球。
+     * 每個球輪只保護一次；搖檯傾斜時無效。
+     */
+    ballSave: { seconds: 10, serveDelay: 1.0 },
+    /**
+     * 傾斜（tilt）：每次搖檯讓傾斜計 +perNudge，每秒衰減 decayPerSec。
+     * 搖完計量 ≥ warnAt 算一次警告；同一球輪已有 warnings 次警告後再超標 → 傾斜：
+     * 擋板與搖檯失效、不再得分、沒有球輪結算，直到這個球輪的球全部落下。
+     */
+    tilt: { perNudge: 1, decayPerSec: 0.4, warnAt: 1.6, warnings: 2 },
+    /** 高架連續：上一趟高架完成後 window 秒內再完成任一高架，連續數 +1，額外加 bonusPerStep ×（連續數 − 1） */
+    combo: { window: 6, bonusPerStep: 500 },
+    /**
+     * 任務：一次一個、依序輪替，進度跨球輪保留。完成得 reward 分，結算倍率 +1（上限 maxBonusX）。
+     * kind：ramps＝左右高架各 n 次；ramp:left / ramp:right＝指定高架 n 次；bumper / target / skill＝次數；combo＝連續高架達 n。
+     */
+    missions: {
+      reward: 3000,
+      maxBonusX: 5,
+      list: [
+        { id: 'both-ramps', kind: 'ramps', n: 1, label: '左右高架各一次' },
+        { id: 'bumpers', kind: 'bumper', n: 10, label: '彈跳柱 10 次' },
+        { id: 'combo2', kind: 'combo', n: 2, label: '連續高架 ×2' },
+        { id: 'targets', kind: 'target', n: 5, label: '打中目標 5 次' },
+        { id: 'left3', kind: 'ramp:left', n: 3, label: '左環形高架 3 次' },
+        { id: 'combo3', kind: 'combo', n: 3, label: '連續高架 ×3' },
+      ] as { id: string; kind: string; n: number; label: string }[],
+    },
+    /** 加球：本局完成第 atMission 個任務時多給一個球輪（每局最多 maxPerGame 次） */
+    extraBall: { atMission: 2, maxPerGame: 1 },
+    /** 球輪結算（倍率前）：每次彈跳柱 / 目標 / 高架 / 技巧路線的加分，再乘結算倍率；傾斜時歸零 */
+    endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200 },
   },
 
   physics: {

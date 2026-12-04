@@ -16,7 +16,13 @@ export type SoundName =
   | 'ballLost'
   | 'nudge'
   | 'gameOver'
-  | 'start';
+  | 'start'
+  | 'combo'
+  | 'mission'
+  | 'extraBall'
+  | 'ballSave'
+  | 'tiltWarn'
+  | 'tilt';
 
 type Ctx = AudioContext;
 
@@ -117,6 +123,26 @@ export class Sfx {
         break;
       case 'start':
         this.arp([262, 392, 523], 0.08, 'triangle', 0.25);
+        break;
+      case 'combo':
+        // k＝連續數，越連越高
+        this.arp([659 * k, 880 * k], 0.06, 'square', 0.16);
+        break;
+      case 'mission':
+        this.arp([523, 659, 784, 1047, 784, 1047, 1319], 0.08, 'triangle', 0.3);
+        break;
+      case 'extraBall':
+        this.arp([784, 1047, 1319, 1568, 2093], 0.1, 'sine', 0.3);
+        break;
+      case 'ballSave':
+        this.arp([440, 660, 880], 0.07, 'sine', 0.28);
+        break;
+      case 'tiltWarn':
+        this.tone('square', 220, 220, 0.18, 0.22);
+        break;
+      case 'tilt':
+        this.tone('sawtooth', 160, 60, 0.9, 0.3);
+        this.burst(0.3, 300, 0.3);
         break;
     }
   }
