@@ -60,6 +60,15 @@ const TRAIL_LEN = 14;
 const MAX_TRAIL_BALLS = 3;
 const MAX_SPARKS = 48;
 const MAX_RINGS = 6;
+const MAX_IMPACT_LIGHTS = 3;
+
+interface LightSlot {
+  light: THREE.PointLight;
+  active: boolean;
+  life: number;
+  maxLife: number;
+  peak: number;
+}
 
 interface SparkSlot {
   active: boolean;
@@ -143,6 +152,11 @@ export class TableRenderer {
   private readonly drainGlow: THREE.MeshBasicMaterial;
   private drainFlash = 0;
   private readonly stars: THREE.Points;
+  private readonly nebulaMat: THREE.MeshBasicMaterial;
+  private readonly outerTrimMat: THREE.MeshBasicMaterial;
+  private readonly impactLights: LightSlot[] = [];
+  private readonly wizardLight: THREE.PointLight;
+  private readonly rampTubeMats: THREE.MeshStandardMaterial[] = [];
   private readonly plunger: THREE.Group;
   private readonly plungerTipMat: THREE.MeshStandardMaterial;
   private readonly plungerSpring: THREE.Mesh;
@@ -174,6 +188,7 @@ export class TableRenderer {
   private readonly tmpDir = new THREE.Vector3();
   private sparkCursor = 0;
   private ringCursor = 0;
+  private lightCursor = 0;
 
   constructor(
     container: HTMLElement,
@@ -234,7 +249,19 @@ export class TableRenderer {
     Object.assign(sc, { left: -70, right: 70, top: 70, bottom: -70, near: 10, far: 300 });
     this.scene.add(sun);
 
-    // 星空背景
+    // 星雲與星空背景
+    this.nebulaMat = new THREE.MeshBasicMaterial({
+      map: this.nebulaTexture(),
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const nebula = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), this.nebulaMat);
+    nebula.position.set(0, -240, -180);
+    nebula.lookAt(this.camera.position);
+    nebula.renderOrder = -2;
+    this.scene.add(nebula);
+
     this.stars = this.makeStars(mobile ? 900 : 1800);
     this.scene.add(this.stars);
 
@@ -242,11 +269,33 @@ export class TableRenderer {
     this.scene.add(this.table);
 
     const wt = cfg.table.wallThickness;
+    const bezelW = 1.2;
     const W = g.halfW * 2 + wt * 2;
     const L = g.halfL * 2 + wt * 2;
-    for (const x of [-g.halfW - wt, g.halfW + wt])
-      for (const z of [-g.halfL - wt, g.halfL + wt])
-        for (const y of [-1, cfg.table.outerWallHeight]) this.bounds.push(new THREE.Vector3(x, y, z));
+    for (const x of [-g.halfW - wt - bezelW, g.halfW + wt + bezelW])
+      for (const z of [-g.halfL - wt - bezelW, g.halfL + wt + bezelW])
+        for (const y of [-1.4, cfg.table.outerWallHeight + 0.4]) this.bounds.push(new THREE.Vector3(x, y, z));
+
+    // 金屬機台外框（純視覺包邊）
+    const bezelMat = new THREE.MeshStandardMaterial({ color: 0x18203c, roughness: 0.35, metalness: 0.75 });
+    const bezelAccentMat = new THREE.MeshStandardMaterial({ color: 0x2a3560, roughness: 0.25, metalness: 0.85 });
+    const bezelH = cfg.table.outerWallHeight + 0.6;
+    const sideLen = L + bezelW * 2;
+    const endLen = W + bezelW * 2;
+    for (const sgn of [-1, 1]) {
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(bezelW, bezelH, sideLen), bezelMat);
+      sideRail.position.set(sgn * (g.halfW + wt + bezelW / 2), bezelH / 2 - 0.8, 0);
+      sideRail.receiveShadow = true;
+      this.table.add(sideRail);
+
+      const endRail = new THREE.Mesh(new THREE.BoxGeometry(endLen, bezelH, bezelW), bezelMat);
+      endRail.position.set(0, bezelH / 2 - 0.8, sgn * (g.halfL + wt + bezelW / 2));
+      endRail.receiveShadow = true;
+      this.table.add(endRail);
+    }
+    const underTray = new THREE.Mesh(new THREE.BoxGeometry(endLen, 0.8, sideLen), bezelAccentMat);
+    underTray.position.y = -1.25;
+    this.table.add(underTray);
 
     // 桌面：程式化科幻航站檯面彩繪＋粗糙度微紋理
     const playfieldTex = this.buildPlayfieldTextures(W, L, g);
@@ -311,7 +360,7 @@ export class TableRenderer {
     drain.position.set((-g.halfW + g.playfieldRightX) / 2, 0.02, cfg.drain.lineZ + drainL / 2);
     this.table.add(drain);
 
-    // 牆：暗色牆體＋頂緣霓虹線
+    // 牆：暗色牆體＋立體實心發光霓虹管
     const bodyMat = new THREE.MeshStandardMaterial({ color: C.wallBody, roughness: 0.5, metalness: 0.4 });
     const glowOf = (k: WallKind) =>
       k === 'outer' || k === 'arc' ? C.outer : k === 'guide' ? C.guide : k === 'skill' ? C.skill : k === 'gate' ? C.gate : C.lane;
@@ -321,40 +370,60 @@ export class TableRenderer {
       if (!m) glowMats.set(c, (m = new THREE.LineBasicMaterial({ color: c })));
       return m;
     };
-    // 每段牆只畫一條頂緣發光線（圓角由多段組成，連起來就是平順的弧線）
-    const glowPts = new Map<number, number[]>();
+    this.outerTrimMat = new THREE.MeshBasicMaterial({ color: C.outer });
+    const tubeMatOf = (c: number) => (c === C.outer ? this.outerTrimMat : new THREE.MeshBasicMaterial({ color: c }));
+    const wallBuckets = new Map<number, WallSegment[]>();
     for (const w of g.walls) {
       this.table.add(this.wallMesh(w, bodyMat));
       const c = glowOf(w.kind);
-      const arr = glowPts.get(c) ?? [];
-      arr.push(w.a[0], w.height + 0.02, w.a[1], w.b[0], w.height + 0.02, w.b[1]);
-      glowPts.set(c, arr);
+      const list = wallBuckets.get(c) ?? [];
+      list.push(w);
+      wallBuckets.set(c, list);
     }
-    for (const [c, arr] of glowPts) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
-      this.table.add(new THREE.LineSegments(geo, glowMat(c)));
+    const unitTubeGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 8);
+    unitTubeGeo.rotateZ(Math.PI / 2);
+    const tubeDummy = new THREE.Object3D();
+    for (const [c, list] of wallBuckets) {
+      const im = new THREE.InstancedMesh(unitTubeGeo, tubeMatOf(c), list.length);
+      list.forEach((w, idx) => {
+        const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+        tubeDummy.position.set((w.a[0] + w.b[0]) / 2, w.height + 0.06, (w.a[1] + w.b[1]) / 2);
+        tubeDummy.rotation.set(0, segmentYaw(w.a, w.b), 0);
+        tubeDummy.scale.set(len + 0.12, 1, 1);
+        tubeDummy.updateMatrix();
+        im.setMatrixAt(idx, tubeDummy.matrix);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      this.table.add(im);
     }
     const gateMat = new THREE.MeshStandardMaterial({ color: C.gate, emissive: C.gate, emissiveIntensity: 0.6, transparent: true, opacity: 0.7 });
     this.gate = this.wallMesh(g.gate, gateMat);
     this.table.add(this.gate);
 
-    // 彈跳柱：暗色柱身＋頂部發光環（命中時閃白與彈性脈衝）
+    // 彈跳柱：分層蘑菇頂蓋＋發光環＋中央能量核心
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x262f60, roughness: 0.25, metalness: 0.7 });
     for (const b of g.bumpers) {
       const grp = new THREE.Group();
       grp.position.set(b.x, 0, b.z);
       const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(b.radius, b.radius * 1.05, b.height, 32),
+        new THREE.CylinderGeometry(b.radius * 0.92, b.radius * 1.05, b.height, 32),
         new THREE.MeshStandardMaterial({ color: C.bumperBody, roughness: 0.3, metalness: 0.6 }),
       );
       body.position.set(0, b.height / 2, 0);
       body.castShadow = true;
       grp.add(body);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(b.radius * 1.18, b.radius * 0.88, 0.44, 32), capMat);
+      cap.position.set(0, b.height + 0.2, 0);
+      cap.castShadow = true;
+      grp.add(cap);
       const ringMat = new THREE.MeshBasicMaterial({ color: C.bumperRing });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(b.radius * 0.85, 0.22, 10, 40), ringMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(b.radius * 1.06, 0.16, 10, 40), ringMat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(0, b.height + 0.05, 0);
+      ring.position.set(0, b.height + 0.1, 0);
       grp.add(ring);
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(b.radius * 0.52, b.radius * 0.52, 0.14, 24), ringMat);
+      core.position.set(0, b.height + 0.44, 0);
+      grp.add(core);
       const skirt = new THREE.Mesh(new THREE.TorusGeometry(b.radius * 1.02, 0.12, 8, 40), ringMat);
       skirt.rotation.x = Math.PI / 2;
       skirt.position.set(0, 0.3, 0);
@@ -412,6 +481,28 @@ export class TableRenderer {
       geo.dispose();
       e.renderOrder = 3;
       this.table.add(e);
+      // 高架兩側頂緣發光霓虹管
+      const tubeMat = new THREE.MeshStandardMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: 0.85,
+        roughness: 0.2,
+      });
+      this.rampTubeMats.push(tubeMat);
+      const totalLen = r.length || 1;
+      for (const sideSgn of [-1, 1]) {
+        const pts: THREE.Vector3[] = [];
+        for (const c of r.samples) {
+          const taper = Math.min(1, Math.max(0, (totalLen - c.s) / 6), Math.max(0, c.s / 6));
+          const topY = c.y + cfg.ramps.railHeight * taper + 0.08;
+          const off = sideSgn * (c.halfW + cfg.ramps.railThickness * 0.5);
+          pts.push(new THREE.Vector3(c.x + c.nx * off, topY, c.z + c.nz * off));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const railTube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(24, Math.floor(r.samples.length * 0.8)), 0.11, 5, false), tubeMat);
+        railTube.renderOrder = 3;
+        this.table.add(railTube);
+      }
       this.rampMats.push(mat);
       this.rampEdges.push(edgeMat);
       this.rampFlash.push(0);
@@ -595,6 +686,18 @@ export class TableRenderer {
       this.rings.push({ mesh, mat, active: false, life: 0, maxLife: 0.28, maxScale: 4 });
     }
 
+    // 物件池化動態撞擊點光源（不開陰影，強化局部霓虹反射）
+    for (let i = 0; i < MAX_IMPACT_LIGHTS; i++) {
+      const light = new THREE.PointLight(C.outer, 0, 38, 1.5);
+      light.castShadow = false;
+      this.table.add(light);
+      this.impactLights.push({ light, active: false, life: 0, maxLife: 0.22, peak: 52 });
+    }
+    this.wizardLight = new THREE.PointLight(C.wizard, 0, 150, 1.2);
+    this.wizardLight.castShadow = false;
+    this.wizardLight.position.set(g.centerX, 26, -8);
+    this.table.add(this.wizardLight);
+
     // 碰撞體除錯線
     this.debugLines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
@@ -612,6 +715,29 @@ export class TableRenderer {
     this.composer.addPass(new OutputPass());
 
     this.resize();
+  }
+
+  private nebulaTexture(): THREE.CanvasTexture {
+    const cv = document.createElement('canvas');
+    cv.width = 512;
+    cv.height = 512;
+    const ctx = cv.getContext('2d')!;
+    ctx.clearRect(0, 0, 512, 512);
+    const blobs: readonly [number, number, number, string][] = [
+      [190, 210, 210, 'rgba(58, 22, 118, 0.55)'],
+      [330, 290, 190, 'rgba(14, 72, 130, 0.45)'],
+      [260, 180, 160, 'rgba(120, 26, 128, 0.3)'],
+    ];
+    for (const [cx, cy, rad, col] of blobs) {
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      grad.addColorStop(0, col);
+      grad.addColorStop(1, 'rgba(3, 4, 12, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   }
 
   private makeStars(n: number): THREE.Points {
@@ -890,6 +1016,19 @@ export class TableRenderer {
     slot.mesh.visible = true;
   }
 
+  private spawnLight(x: number, y: number, z: number, colorHex: number, peak = 52, maxLife = 0.22): void {
+    if (this.prefersReducedMotion) return;
+    const slot = this.impactLights[this.lightCursor];
+    this.lightCursor = (this.lightCursor + 1) % MAX_IMPACT_LIGHTS;
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = maxLife;
+    slot.peak = peak;
+    slot.light.position.set(x, y, z);
+    slot.light.color.setHex(colorHex);
+    slot.light.intensity = peak;
+  }
+
   /** 遊戲事件 → 閃燈與撞擊特效 */
   onEvent(e: GameEvent): void {
     const g = this.game.sim.geom;
@@ -900,6 +1039,7 @@ export class TableRenderer {
       if (bp) {
         this.spawnBurst(bp.x, bp.height * 0.75, bp.z, C.outer, 10);
         this.spawnRing(bp.x, 0.12, bp.z, C.bumperRing, bp.radius * 2.2);
+        this.spawnLight(bp.x, bp.height + 1.5, bp.z, C.bumperRing, 60, 0.2);
       }
     } else if (e.type === 'target') {
       this.targetFlash[e.index] = 0.25;
@@ -907,6 +1047,7 @@ export class TableRenderer {
       if (t) {
         this.spawnBurst(t.x, t.height * 0.6, t.z, C.targetLit, 9);
         this.spawnRing(t.x, 0.12, t.z, C.targetLit, 3.2);
+        this.spawnLight(t.x, t.height + 1.2, t.z, C.targetLit, 55, 0.22);
       }
     } else if (e.type === 'ramp') {
       const i = g.ramps.findIndex((r) => r.id === e.ramp);
@@ -917,6 +1058,7 @@ export class TableRenderer {
         const ex = r.samples[r.exit.index];
         this.spawnBurst(ex.x, ex.y + 1, ex.z, color, 14);
         this.spawnRing(ex.x, ex.y + 0.15, ex.z, color, 4.2);
+        this.spawnLight(ex.x, ex.y + 2, ex.z, color, 65, 0.28);
       }
     } else if (e.type === 'skillShot') {
       const sg = g.skillGate;
@@ -924,6 +1066,7 @@ export class TableRenderer {
       const sz = (sg.a[1] + sg.b[1]) / 2;
       this.spawnBurst(sx, 1.5, sz, C.skill, 14);
       this.spawnRing(sx, 0.12, sz, C.skill, 4.5);
+      this.spawnLight(sx, 2.5, sz, C.skill, 65, 0.28);
     } else if (e.type === 'drain') {
       this.drainFlash = 0.5;
     } else if (e.type === 'spinner') {
@@ -931,6 +1074,7 @@ export class TableRenderer {
       const sp = this.cfg.spinner;
       const sx = (sp.x0 + sp.x1) / 2;
       this.spawnBurst(sx, 1.6, sp.z, C.spinner, 8);
+      this.spawnLight(sx, 2.5, sp.z, C.spinner, 44, 0.18);
     }
   }
 
@@ -1204,12 +1348,31 @@ export class TableRenderer {
     this.rampMats.forEach((mat, i) => {
       this.rampFlash[i] = Math.max(0, this.rampFlash[i] - frameDt);
       const f = this.rampFlash[i] / 0.6;
-      mat.emissiveIntensity = 0.12 + (reduce ? 0.25 : 0.9) * f;
+      const em = 0.12 + (reduce ? 0.25 : 0.9) * f;
+      mat.emissiveIntensity = em;
       this.rampEdges[i].opacity = 0.9;
       // 三燈全亮：右坡脈動（打右坡啟動雙球）；鎖球燈亮：左環形高架脈動（打左邊鎖球）
       if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
       if (i === 0 && rules.lockLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
+      this.rampTubeMats[i].emissiveIntensity = 0.8 + mat.emissiveIntensity * 1.4;
     });
+
+    // 動態撞擊點光源衰減
+    for (const s of this.impactLights) {
+      if (!s.active) continue;
+      if (reduce) {
+        s.active = false;
+        s.light.intensity = 0;
+        continue;
+      }
+      s.life += frameDt;
+      if (s.life >= s.maxLife) {
+        s.active = false;
+        s.light.intensity = 0;
+      } else {
+        s.light.intensity = s.peak * (1 - s.life / s.maxLife);
+      }
+    }
 
     // 地面導引箭頭追逐脈衝
     const lockActive = rules.lockLit && !rules.multiball;
@@ -1231,13 +1394,19 @@ export class TableRenderer {
     this.spinnerMat.emissiveIntensity =
       0.35 + Math.min(1.5, Math.abs(sim.spinnerRate) * 0.15) + this.spinnerFlash * (reduce ? 0.5 : 2);
 
-    // 重力風暴：格線改成洋紅色脈動
+    // 重力風暴：格線改成洋紅色脈動＋外框霓虹變色＋專屬穹頂光＋加速星場
     if (rules.wizardActive) {
       this.floorMat.emissive.setHex(C.wizard);
       this.floorMat.emissiveIntensity = reduce ? 0.7 : 0.5 + 0.6 * pulse;
+      this.outerTrimMat.color.setHex(C.wizard);
+      this.wizardLight.intensity = reduce ? 18 : 24 + 14 * pulse;
+      this.nebulaMat.opacity = reduce ? 0.85 : 0.85 + 0.12 * pulse;
     } else {
       this.floorMat.emissive.setHex(C.grid);
       this.floorMat.emissiveIntensity = 0.9;
+      this.outerTrimMat.color.setHex(C.outer);
+      this.wizardLight.intensity = 0;
+      this.nebulaMat.opacity = 0.78;
     }
     this.drainFlash = Math.max(0, this.drainFlash - frameDt);
     // 平常很暗，只在落球時閃一下（drainFlash 0.5 秒內衰減）
@@ -1266,7 +1435,7 @@ export class TableRenderer {
     const sw1 = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
     this.skillZoneLedMat.opacity = sim.charge >= sw0 && sim.charge <= sw1 && sim.charge > 0 ? 1 : 0.45;
 
-    if (!reduce) this.stars.rotation.y += frameDt * 0.004;
+    if (!reduce) this.stars.rotation.y += frameDt * (rules.wizardActive ? 0.045 : 0.004);
 
     this.debugLines.visible = this.showColliders;
     if (this.showColliders) {
