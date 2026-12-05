@@ -11,7 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { deg, type TableConfig } from '../tableConfig';
-import { flipperHullPoints, segmentYaw, type WallKind, type WallSegment } from '../tableGeometry';
+import { flipperHullPoints, segmentYaw, type TableGeometry, type WallKind, type WallSegment } from '../tableGeometry';
 import type { Game } from '../game/game';
 import type { GameEvent } from '../sim/simulation';
 
@@ -56,6 +56,56 @@ export interface RendererOptions {
   onContextRestored?: () => void;
 }
 
+const TRAIL_LEN = 14;
+const MAX_TRAIL_BALLS = 3;
+const MAX_SPARKS = 48;
+const MAX_RINGS = 6;
+
+interface SparkSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  color: THREE.Color;
+}
+
+interface RingSlot {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  active: boolean;
+  life: number;
+  maxLife: number;
+  maxScale: number;
+}
+
+interface BallTrail {
+  pts: Float32Array;
+  head: number;
+  count: number;
+  lastX: number;
+  lastY: number;
+  lastZ: number;
+}
+
+class HelixCurve extends THREE.Curve<THREE.Vector3> {
+  constructor(
+    private readonly radius: number,
+    private readonly length: number,
+    private readonly turns: number,
+  ) {
+    super();
+  }
+  getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const a = t * Math.PI * 2 * this.turns;
+    return target.set(Math.cos(a) * this.radius, Math.sin(a) * this.radius, t * this.length);
+  }
+}
+
 export class TableRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -69,21 +119,35 @@ export class TableRenderer {
   private readonly ballMat: THREE.MeshStandardMaterial;
   private readonly envRT: THREE.WebGLRenderTarget;
   private readonly balls = new Map<number, THREE.Mesh>();
+  private readonly ballTrails = new Map<number, BallTrail>();
+  private readonly trailMesh: THREE.InstancedMesh;
+  private readonly sparks: SparkSlot[] = [];
+  private readonly sparkMesh: THREE.InstancedMesh;
+  private readonly rings: RingSlot[] = [];
   private readonly aliveIds = new Set<number>();
   private readonly flippers: THREE.Mesh[] = [];
   private readonly flipperGlow: THREE.LineBasicMaterial[] = [];
   private readonly gate: THREE.Object3D;
+  private readonly bumperGroups: THREE.Group[] = [];
   private readonly bumperRings: THREE.MeshBasicMaterial[] = [];
   private readonly bumperFlash: number[] = [];
+  private readonly bumperBounce: number[] = [];
   private readonly targetMats: THREE.MeshStandardMaterial[] = [];
   private readonly targetFlash: number[] = [];
   private readonly rampMats: THREE.MeshStandardMaterial[] = [];
   private readonly rampEdges: THREE.LineBasicMaterial[] = [];
   private readonly rampFlash: number[] = [];
+  private readonly leftArrowMats: THREE.MeshBasicMaterial[] = [];
+  private readonly rightArrowMats: THREE.MeshBasicMaterial[] = [];
+  private readonly skillArrowMat: THREE.MeshBasicMaterial;
   private readonly drainGlow: THREE.MeshBasicMaterial;
   private drainFlash = 0;
   private readonly stars: THREE.Points;
-  private readonly plunger: THREE.Mesh;
+  private readonly plunger: THREE.Group;
+  private readonly plungerTipMat: THREE.MeshStandardMaterial;
+  private readonly plungerSpring: THREE.Mesh;
+  private readonly plungerSpringZ0: number;
+  private readonly skillZoneLedMat: THREE.MeshBasicMaterial;
   /** 轉輪的轉片（繞 X 軸轉） */
   private readonly spinnerFlap: THREE.Object3D;
   private readonly spinnerMat: THREE.MeshStandardMaterial;
@@ -101,6 +165,15 @@ export class TableRenderer {
   private reducedMotion = false;
   private reducedMotionOverride: boolean | null = null;
   private readonly detachFns: (() => void)[] = [];
+  private readonly tmpMatrix = new THREE.Matrix4();
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpScale = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpUp = new THREE.Vector3(0, 0, 1);
+  private readonly tmpDir = new THREE.Vector3();
+  private sparkCursor = 0;
+  private ringCursor = 0;
 
   constructor(
     container: HTMLElement,
@@ -175,20 +248,59 @@ export class TableRenderer {
       for (const z of [-g.halfL - wt, g.halfL + wt])
         for (const y of [-1, cfg.table.outerWallHeight]) this.bounds.push(new THREE.Vector3(x, y, z));
 
-    // 桌面：深藍＋霓虹格線（程式產生的貼圖）
+    // 桌面：程式化科幻航站檯面彩繪＋粗糙度微紋理
+    const playfieldTex = this.buildPlayfieldTextures(W, L, g);
     this.floorMat = new THREE.MeshStandardMaterial({
-        color: C.floor,
-        roughness: 0.75,
-        metalness: 0.2,
-        map: this.gridTexture(W, L),
-        emissiveMap: this.gridTexture(W, L, true),
-        emissive: new THREE.Color(C.grid),
-        emissiveIntensity: 0.9,
-      });
+      color: C.floor,
+      roughness: 0.72,
+      metalness: 0.28,
+      map: playfieldTex.map,
+      emissiveMap: playfieldTex.emissiveMap,
+      roughnessMap: playfieldTex.roughnessMap,
+      emissive: new THREE.Color(C.grid),
+      emissiveIntensity: 0.9,
+    });
     const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 1, L), this.floorMat);
     floor.position.y = -0.5;
     floor.receiveShadow = true;
     this.table.add(floor);
+
+    // 地面動態指示箭頭：左鎖球高架、右雙球高架、上方技巧路線
+    const chevronGeo = this.makeChevronGeometry(1.35, 0.9);
+    const leftEntry = [
+      [-10.0, 15.8, -0.35],
+      [-10.8, 13.4, -0.35],
+      [-11.6, 11.0, -0.35],
+    ] as const;
+    for (const [ax, az, rot] of leftEntry) {
+      const mat = new THREE.MeshBasicMaterial({ color: C.rampLeft, transparent: true, opacity: 0.25 });
+      const mesh = new THREE.Mesh(chevronGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = rot;
+      mesh.position.set(ax, 0.04, az);
+      this.table.add(mesh);
+      this.leftArrowMats.push(mat);
+    }
+    const rightEntry = [
+      [4.8, 15.8, 0.35],
+      [5.6, 13.4, 0.35],
+      [6.4, 11.0, 0.35],
+    ] as const;
+    for (const [ax, az, rot] of rightEntry) {
+      const mat = new THREE.MeshBasicMaterial({ color: C.rampRight, transparent: true, opacity: 0.25 });
+      const mesh = new THREE.Mesh(chevronGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = rot;
+      mesh.position.set(ax, 0.04, az);
+      this.table.add(mesh);
+      this.rightArrowMats.push(mat);
+    }
+    this.skillArrowMat = new THREE.MeshBasicMaterial({ color: C.skill, transparent: true, opacity: 0.28 });
+    const skillArrow = new THREE.Mesh(chevronGeo, this.skillArrowMat);
+    skillArrow.rotation.x = -Math.PI / 2;
+    skillArrow.rotation.z = Math.PI;
+    skillArrow.position.set(cfg.skillShot.lane.centerX, 0.04, cfg.skillShot.lane.topZ - 2.2);
+    this.table.add(skillArrow);
 
     // 落球口：紅色發光帶
     const drainW = g.playfieldRightX + g.halfW;
@@ -227,26 +339,31 @@ export class TableRenderer {
     this.gate = this.wallMesh(g.gate, gateMat);
     this.table.add(this.gate);
 
-    // 彈跳柱：暗色柱身＋頂部發光環（命中時閃白）
+    // 彈跳柱：暗色柱身＋頂部發光環（命中時閃白與彈性脈衝）
     for (const b of g.bumpers) {
+      const grp = new THREE.Group();
+      grp.position.set(b.x, 0, b.z);
       const body = new THREE.Mesh(
         new THREE.CylinderGeometry(b.radius, b.radius * 1.05, b.height, 32),
         new THREE.MeshStandardMaterial({ color: C.bumperBody, roughness: 0.3, metalness: 0.6 }),
       );
-      body.position.set(b.x, b.height / 2, b.z);
+      body.position.set(0, b.height / 2, 0);
       body.castShadow = true;
-      this.table.add(body);
+      grp.add(body);
       const ringMat = new THREE.MeshBasicMaterial({ color: C.bumperRing });
       const ring = new THREE.Mesh(new THREE.TorusGeometry(b.radius * 0.85, 0.22, 10, 40), ringMat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(b.x, b.height + 0.05, b.z);
-      this.table.add(ring);
+      ring.position.set(0, b.height + 0.05, 0);
+      grp.add(ring);
       const skirt = new THREE.Mesh(new THREE.TorusGeometry(b.radius * 1.02, 0.12, 8, 40), ringMat);
       skirt.rotation.x = Math.PI / 2;
-      skirt.position.set(b.x, 0.3, b.z);
-      this.table.add(skirt);
+      skirt.position.set(0, 0.3, 0);
+      grp.add(skirt);
+      this.table.add(grp);
+      this.bumperGroups.push(grp);
       this.bumperRings.push(ringMat);
       this.bumperFlash.push(0);
+      this.bumperBounce.push(0);
     }
 
     // 目標：亮燈＝琥珀色強發光；命中閃白
@@ -335,14 +452,49 @@ export class TableRenderer {
       this.table.add(m);
     }
 
-    // 柱塞（純畫面）
+    // 柱塞（推桿＋壓縮彈簧＋技巧路線區間指示條）
     const lane = cfg.launchLane;
-    this.plunger = new THREE.Mesh(
-      new THREE.BoxGeometry(lane.innerWidth * 0.6, 1.6, 4),
-      new THREE.MeshStandardMaterial({ color: C.plunger, emissive: C.gate, emissiveIntensity: 0 }),
-    );
+    this.plunger = new THREE.Group();
     this.plunger.position.set(g.laneCenterX, 0.8, lane.stopperZ + 2);
+    this.plungerTipMat = new THREE.MeshStandardMaterial({ color: C.plunger, emissive: C.gate, emissiveIntensity: 0, metalness: 0.6, roughness: 0.3 });
+    const tipMesh = new THREE.Mesh(new THREE.BoxGeometry(lane.innerWidth * 0.6, 1.5, 1.8), this.plungerTipMat);
+    tipMesh.position.z = -1.0;
+    this.plunger.add(tipMesh);
+    const rodMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 5.2, 12),
+      new THREE.MeshStandardMaterial({ color: 0xb0b8d8, metalness: 0.85, roughness: 0.25 }),
+    );
+    rodMesh.rotation.x = Math.PI / 2;
+    rodMesh.position.z = 2.4;
+    this.plunger.add(rodMesh);
+    const springGeo = new THREE.TubeGeometry(new HelixCurve(0.62, 4.6, 6), 54, 0.11, 6, false);
+    this.plungerSpringZ0 = -0.1;
+    this.plungerSpring = new THREE.Mesh(
+      springGeo,
+      new THREE.MeshStandardMaterial({ color: 0xd0d8f0, metalness: 0.85, roughness: 0.25 }),
+    );
+    this.plungerSpring.position.z = this.plungerSpringZ0;
+    this.plunger.add(this.plungerSpring);
     this.table.add(this.plunger);
+
+    // 發射道技巧力道區間燈條（沿分隔牆頂端）
+    const pCfg = cfg.plunger;
+    const [skLo, skHi] = cfg.skillShot.speedHint;
+    const sw0 = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    const sw1 = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    const pullMax = pCfg.pullbackVisual;
+    const zStart = lane.stopperZ + 1;
+    const gaugeBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.14, pullMax + 0.6),
+      new THREE.MeshBasicMaterial({ color: 0x1b2448 }),
+    );
+    gaugeBase.position.set(g.separatorX, lane.separatorHeight + 0.08, zStart + pullMax / 2);
+    this.table.add(gaugeBase);
+    this.skillZoneLedMat = new THREE.MeshBasicMaterial({ color: C.skill, transparent: true, opacity: 0.55 });
+    const sweetLen = Math.max(0.4, (sw1 - sw0) * pullMax);
+    const sweetLed = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, sweetLen), this.skillZoneLedMat);
+    sweetLed.position.set(g.separatorX, lane.separatorHeight + 0.12, zStart + ((sw0 + sw1) / 2) * pullMax);
+    this.table.add(sweetLed);
 
     // 轉輪（純畫面；判定在 Simulation，沒有碰撞體）：兩根細柱＋上方橫軸＋會轉的轉片
     const sp = cfg.spinner;
@@ -392,6 +544,57 @@ export class TableRenderer {
       envMapIntensity: 0.5,
     });
 
+    // 物件池化 VFX：鋼珠光軌、撞擊火花、擴散光環（零每幀記憶體配置）
+    this.trailMesh = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(cfg.ball.radius * 0.5, 8, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      MAX_TRAIL_BALLS * TRAIL_LEN,
+    );
+    this.trailMesh.count = 0;
+    this.trailMesh.frustumCulled = false;
+    this.table.add(this.trailMesh);
+
+    this.sparkMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.16, 0.16, 0.65),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      MAX_SPARKS,
+    );
+    this.sparkMesh.count = 0;
+    this.sparkMesh.frustumCulled = false;
+    this.table.add(this.sparkMesh);
+    for (let i = 0; i < MAX_SPARKS; i++) {
+      this.sparks.push({ active: false, life: 0, maxLife: 0.3, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, color: new THREE.Color(C.outer) });
+    }
+
+    const ringGeo = new THREE.RingGeometry(0.85, 1.15, 28);
+    for (let i = 0; i < MAX_RINGS; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: C.outer,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(ringGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.visible = false;
+      this.table.add(mesh);
+      this.rings.push({ mesh, mat, active: false, life: 0, maxLife: 0.28, maxScale: 4 });
+    }
+
     // 碰撞體除錯線
     this.debugLines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
@@ -434,35 +637,191 @@ export class TableRenderer {
     return new THREE.Points(geo, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true }));
   }
 
-  /** 霓虹格線貼圖；emissive = 只有線（給發光用） */
-  private gridTexture(w: number, l: number, emissive = false): THREE.CanvasTexture {
-    const px = 8; // 每公分像素
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(w * px);
-    cv.height = Math.round(l * px);
-    const ctx = cv.getContext('2d')!;
-    ctx.fillStyle = emissive ? '#000' : '#ffffff';
-    ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.strokeStyle = emissive ? '#6f86ff' : '#c8d0ff';
-    ctx.globalAlpha = emissive ? 0.55 : 0.25;
-    ctx.lineWidth = 1.5;
+  /** 程式化科幻航站檯面彩繪：基礎色 + 自發光 + 微粗糙度 */
+  private buildPlayfieldTextures(
+    w: number,
+    l: number,
+    g: TableGeometry,
+  ): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+    const px = 12;
+    const cw = Math.round(w * px);
+    const ch = Math.round(l * px);
+    const toPx = (wx: number, wz: number): [number, number] => [(wx + w / 2) * px, (wz + l / 2) * px];
+
+    const baseCv = document.createElement('canvas');
+    const emisCv = document.createElement('canvas');
+    const roughCv = document.createElement('canvas');
+    for (const cv of [baseCv, emisCv, roughCv]) {
+      cv.width = cw;
+      cv.height = ch;
+    }
+    const bCtx = baseCv.getContext('2d')!;
+    const eCtx = emisCv.getContext('2d')!;
+    const rCtx = roughCv.getContext('2d')!;
+
+    bCtx.fillStyle = '#ffffff';
+    bCtx.fillRect(0, 0, cw, ch);
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, cw, ch);
+    rCtx.fillStyle = '#b8b8b8';
+    rCtx.fillRect(0, 0, cw, ch);
+
+    // 細緻金屬拉絲微紋理（roughnessMap）
+    rCtx.strokeStyle = '#929292';
+    rCtx.lineWidth = 1;
+    for (let y = 0; y < ch; y += 3) {
+      rCtx.globalAlpha = (y % 6 === 0 ? 0.35 : 0.18);
+      rCtx.beginPath();
+      rCtx.moveTo(0, y);
+      rCtx.lineTo(cw, y);
+      rCtx.stroke();
+    }
+    rCtx.globalAlpha = 1;
+
+    // 科技方格線
     const step = 4 * px;
-    for (let x = 0; x <= cv.width; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, cv.height);
-      ctx.stroke();
+    bCtx.strokeStyle = '#c8d4ff';
+    bCtx.globalAlpha = 0.22;
+    bCtx.lineWidth = 1.5;
+    eCtx.strokeStyle = '#6882ff';
+    eCtx.globalAlpha = 0.45;
+    eCtx.lineWidth = 1.5;
+    for (let x = 0; x <= cw; x += step) {
+      bCtx.beginPath(); bCtx.moveTo(x, 0); bCtx.lineTo(x, ch); bCtx.stroke();
+      eCtx.beginPath(); eCtx.moveTo(x, 0); eCtx.lineTo(x, ch); eCtx.stroke();
     }
-    for (let y = 0; y <= cv.height; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(cv.width, y);
-      ctx.stroke();
+    for (let y = 0; y <= ch; y += step) {
+      bCtx.beginPath(); bCtx.moveTo(0, y); bCtx.lineTo(cw, y); bCtx.stroke();
+      eCtx.beginPath(); eCtx.moveTo(0, y); eCtx.lineTo(cw, y); eCtx.stroke();
     }
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = emissive ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
+    bCtx.globalAlpha = 1;
+    eCtx.globalAlpha = 1;
+
+    // 中央「Gravity Station」反應爐同心軌道圖騰
+    const [rcx, rcy] = toPx(g.centerX, 6);
+    for (const [radCm, alpha] of [
+      [11, 0.28],
+      [8.4, 0.42],
+      [5.5, 0.25],
+    ] as const) {
+      eCtx.strokeStyle = '#9cb8ff';
+      eCtx.globalAlpha = alpha;
+      eCtx.lineWidth = 2;
+      eCtx.beginPath();
+      eCtx.arc(rcx, rcy, radCm * px, 0, Math.PI * 2);
+      eCtx.stroke();
+      rCtx.strokeStyle = '#606060';
+      rCtx.lineWidth = 4;
+      rCtx.beginPath();
+      rCtx.arc(rcx, rcy, radCm * px, 0, Math.PI * 2);
+      rCtx.stroke();
+    }
+    // 反應爐刻度線
+    eCtx.strokeStyle = '#8aa8ff';
+    eCtx.globalAlpha = 0.4;
+    eCtx.lineWidth = 2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      eCtx.beginPath();
+      eCtx.moveTo(rcx + Math.cos(a) * 8.6 * px, rcy + Math.sin(a) * 8.6 * px);
+      eCtx.lineTo(rcx + Math.cos(a) * 10.6 * px, rcy + Math.sin(a) * 10.6 * px);
+      eCtx.stroke();
+    }
+    eCtx.globalAlpha = 1;
+
+    // 彈跳柱三角核心能量環
+    const [bcx, bcy] = toPx(-2.6, -32.3);
+    eCtx.strokeStyle = '#7098ff';
+    eCtx.globalAlpha = 0.5;
+    eCtx.lineWidth = 2;
+    eCtx.beginPath();
+    eCtx.arc(bcx, bcy, 6.2 * px, 0, Math.PI * 2);
+    eCtx.stroke();
+    eCtx.globalAlpha = 1;
+
+    // 轉輪通道發光導引線
+    const sp = this.cfg.spinner;
+    const [spx0, spy] = toPx(sp.x0, sp.z);
+    const [spx1] = toPx(sp.x1, sp.z);
+    eCtx.strokeStyle = '#c8ff3d';
+    eCtx.globalAlpha = 0.65;
+    eCtx.lineWidth = 3;
+    eCtx.beginPath();
+    eCtx.moveTo(spx0, spy);
+    eCtx.lineTo(spx1, spy);
+    eCtx.stroke();
+    eCtx.globalAlpha = 1;
+
+    // 技巧路線頂部弧形通道提示
+    const sk = this.cfg.skillShot.lane;
+    const [skx, sky] = toPx(sk.centerX, (sk.topZ + sk.bottomZ) / 2);
+    eCtx.strokeStyle = '#5cff9d';
+    eCtx.globalAlpha = 0.42;
+    eCtx.lineWidth = 2.5;
+    eCtx.strokeRect(skx - (sk.gap / 2) * px, sky - 2.2 * px, sk.gap * px, 4.4 * px);
+    eCtx.globalAlpha = 1;
+
+    // 落球區警戒斜紋
+    const [, drainY] = toPx(0, this.cfg.drain.lineZ);
+    const [leftEdgeX] = toPx(-g.halfW, 0);
+    const [rightPlayX] = toPx(g.playfieldRightX, 0);
+    eCtx.save();
+    eCtx.beginPath();
+    eCtx.rect(leftEdgeX, drainY, rightPlayX - leftEdgeX, 2.2 * px);
+    eCtx.clip();
+    eCtx.strokeStyle = '#ff3060';
+    eCtx.globalAlpha = 0.38;
+    eCtx.lineWidth = 4;
+    for (let sx = leftEdgeX - 40; sx < rightPlayX + 40; sx += 16) {
+      eCtx.beginPath();
+      eCtx.moveTo(sx, drainY);
+      eCtx.lineTo(sx + 20, drainY + 2.2 * px);
+      eCtx.stroke();
+    }
+    eCtx.restore();
+
+    // 發射道距離刻度標線
+    const [laneX, laneTopY] = toPx(g.laneCenterX, this.cfg.launchLane.separatorTopZ);
+    const [, laneBotY] = toPx(g.laneCenterX, this.cfg.launchLane.stopperZ - 2);
+    eCtx.strokeStyle = '#9b5cff';
+    eCtx.globalAlpha = 0.45;
+    eCtx.lineWidth = 2;
+    for (let y = laneTopY; y <= laneBotY; y += 4 * px) {
+      eCtx.beginPath();
+      eCtx.moveTo(laneX - 1.2 * px, y);
+      eCtx.lineTo(laneX + 1.2 * px, y);
+      eCtx.stroke();
+    }
+    eCtx.globalAlpha = 1;
+
+    const map = new THREE.CanvasTexture(baseCv);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+
+    const emissiveMap = new THREE.CanvasTexture(emisCv);
+    emissiveMap.colorSpace = THREE.NoColorSpace;
+    emissiveMap.anisotropy = 4;
+
+    const roughnessMap = new THREE.CanvasTexture(roughCv);
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+    roughnessMap.anisotropy = 4;
+
+    return { map, emissiveMap, roughnessMap };
+  }
+
+  private makeChevronGeometry(w: number, h: number): THREE.ShapeGeometry {
+    const s = new THREE.Shape();
+    const hw = w / 2;
+    const hh = h / 2;
+    const t = h * 0.42;
+    s.moveTo(0, hh);
+    s.lineTo(hw, -hh);
+    s.lineTo(hw - t, -hh);
+    s.lineTo(0, hh - t);
+    s.lineTo(-(hw - t), -hh);
+    s.lineTo(-hw, -hh);
+    s.closePath();
+    return new THREE.ShapeGeometry(s);
   }
 
   private edges(geo: THREE.BufferGeometry, mat: THREE.LineBasicMaterial, threshold = 30): THREE.LineSegments {
@@ -496,15 +855,83 @@ export class TableRenderer {
     return m;
   }
 
-  /** 遊戲事件 → 閃燈 */
+  private spawnBurst(x: number, y: number, z: number, colorHex: number, count: number): void {
+    if (this.prefersReducedMotion) return;
+    for (let i = 0; i < count; i++) {
+      const slot = this.sparks[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+      const angle = (i / count) * Math.PI * 2 + (this.time * 13.7 + i) % 1;
+      const spd = 22 + ((i * 7) % 18);
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = 0.26 + ((i * 3) % 5) * 0.03;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.vx = Math.cos(angle) * spd;
+      slot.vy = 14 + (i % 4) * 5;
+      slot.vz = Math.sin(angle) * spd;
+      slot.color.setHex(colorHex);
+    }
+  }
+
+  private spawnRing(x: number, y: number, z: number, colorHex: number, maxScale: number): void {
+    if (this.prefersReducedMotion) return;
+    const slot = this.rings[this.ringCursor];
+    this.ringCursor = (this.ringCursor + 1) % MAX_RINGS;
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 0.28;
+    slot.maxScale = maxScale;
+    slot.mat.color.setHex(colorHex);
+    slot.mat.opacity = 0.85;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.scale.setScalar(1);
+    slot.mesh.visible = true;
+  }
+
+  /** 遊戲事件 → 閃燈與撞擊特效 */
   onEvent(e: GameEvent): void {
-    if (e.type === 'bumper') this.bumperFlash[e.index] = 0.14;
-    else if (e.type === 'target') this.targetFlash[e.index] = 0.25;
-    else if (e.type === 'ramp') {
-      const i = this.game.sim.geom.ramps.findIndex((r) => r.id === e.ramp);
-      if (i >= 0) this.rampFlash[i] = 0.6;
-    } else if (e.type === 'drain') this.drainFlash = 0.5;
-    else if (e.type === 'spinner') this.spinnerFlash = 0.3;
+    const g = this.game.sim.geom;
+    if (e.type === 'bumper') {
+      this.bumperFlash[e.index] = 0.14;
+      this.bumperBounce[e.index] = 0.11;
+      const bp = g.bumpers[e.index];
+      if (bp) {
+        this.spawnBurst(bp.x, bp.height * 0.75, bp.z, C.outer, 10);
+        this.spawnRing(bp.x, 0.12, bp.z, C.bumperRing, bp.radius * 2.2);
+      }
+    } else if (e.type === 'target') {
+      this.targetFlash[e.index] = 0.25;
+      const t = g.targets[e.index];
+      if (t) {
+        this.spawnBurst(t.x, t.height * 0.6, t.z, C.targetLit, 9);
+        this.spawnRing(t.x, 0.12, t.z, C.targetLit, 3.2);
+      }
+    } else if (e.type === 'ramp') {
+      const i = g.ramps.findIndex((r) => r.id === e.ramp);
+      if (i >= 0) {
+        this.rampFlash[i] = 0.6;
+        const r = g.ramps[i];
+        const color = i === 0 ? C.rampLeft : C.rampRight;
+        const ex = r.samples[r.exit.index];
+        this.spawnBurst(ex.x, ex.y + 1, ex.z, color, 14);
+        this.spawnRing(ex.x, ex.y + 0.15, ex.z, color, 4.2);
+      }
+    } else if (e.type === 'skillShot') {
+      const sg = g.skillGate;
+      const sx = (sg.a[0] + sg.b[0]) / 2;
+      const sz = (sg.a[1] + sg.b[1]) / 2;
+      this.spawnBurst(sx, 1.5, sz, C.skill, 14);
+      this.spawnRing(sx, 0.12, sz, C.skill, 4.5);
+    } else if (e.type === 'drain') {
+      this.drainFlash = 0.5;
+    } else if (e.type === 'spinner') {
+      this.spinnerFlash = 0.3;
+      const sp = this.cfg.spinner;
+      const sx = (sp.x0 + sp.x1) / 2;
+      this.spawnBurst(sx, 1.6, sp.z, C.spinner, 8);
+    }
   }
 
   get prefersReducedMotion(): boolean {
@@ -634,11 +1061,112 @@ export class TableRenderer {
       const q = b.body.rotation();
       m.position.set(p.x, p.y, p.z);
       m.quaternion.set(q.x, q.y, q.z, q.w);
+
+      if (!reduce && frameDt > 0) {
+        let tr = this.ballTrails.get(b.id);
+        if (!tr) {
+          tr = { pts: new Float32Array(TRAIL_LEN * 3), head: 0, count: 0, lastX: p.x, lastY: p.y, lastZ: p.z };
+          this.ballTrails.set(b.id, tr);
+        }
+        const distSq = (p.x - tr.lastX) ** 2 + (p.y - tr.lastY) ** 2 + (p.z - tr.lastZ) ** 2;
+        if (distSq >= 0.35 || tr.count === 0) {
+          tr.head = (tr.head + 1) % TRAIL_LEN;
+          const off = tr.head * 3;
+          tr.pts[off] = p.x;
+          tr.pts[off + 1] = p.y;
+          tr.pts[off + 2] = p.z;
+          tr.count = Math.min(TRAIL_LEN, tr.count + 1);
+          tr.lastX = p.x;
+          tr.lastY = p.y;
+          tr.lastZ = p.z;
+        }
+      }
     }
     for (const [id, m] of this.balls) {
       if (!this.aliveIds.has(id)) {
         this.table.remove(m);
         this.balls.delete(id);
+        this.ballTrails.delete(id);
+      }
+    }
+
+    // 鋼珠光軌 InstancedMesh 更新
+    if (reduce) {
+      this.trailMesh.count = 0;
+    } else {
+      let ti = 0;
+      const trailHex = rules.wizardActive ? C.wizard : rules.multiball ? C.targetLit : C.outer;
+      for (const b of sim.balls) {
+        const tr = this.ballTrails.get(b.id);
+        if (!tr || tr.count < 2) continue;
+        for (let k = 1; k < tr.count && ti < MAX_TRAIL_BALLS * TRAIL_LEN; k++) {
+          const idx = (tr.head - k + TRAIL_LEN) % TRAIL_LEN;
+          const off = idx * 3;
+          const alpha = 1 - k / TRAIL_LEN;
+          this.tmpPos.set(tr.pts[off], tr.pts[off + 1], tr.pts[off + 2]);
+          this.tmpQuat.identity();
+          this.tmpScale.setScalar(alpha * 0.9);
+          this.tmpMatrix.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          this.trailMesh.setMatrixAt(ti, this.tmpMatrix);
+          this.tmpColor.setHex(trailHex).multiplyScalar(alpha * 0.65);
+          this.trailMesh.setColorAt(ti, this.tmpColor);
+          ti++;
+        }
+      }
+      this.trailMesh.count = ti;
+      if (ti > 0) {
+        this.trailMesh.instanceMatrix.needsUpdate = true;
+        if (this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 火花與波紋更新
+    if (reduce) {
+      this.sparkMesh.count = 0;
+      for (const r of this.rings) {
+        r.active = false;
+        r.mesh.visible = false;
+      }
+    } else {
+      let si = 0;
+      for (const s of this.sparks) {
+        if (!s.active) continue;
+        s.life += frameDt;
+        if (s.life >= s.maxLife) {
+          s.active = false;
+          continue;
+        }
+        s.vy -= 95 * frameDt;
+        s.x += s.vx * frameDt;
+        s.y = Math.max(0.15, s.y + s.vy * frameDt);
+        s.z += s.vz * frameDt;
+        const fade = 1 - s.life / s.maxLife;
+        this.tmpPos.set(s.x, s.y, s.z);
+        this.tmpDir.set(s.vx, s.vy, s.vz).normalize();
+        this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpDir);
+        this.tmpScale.set(fade, fade, 0.5 + fade);
+        this.tmpMatrix.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+        this.sparkMesh.setMatrixAt(si, this.tmpMatrix);
+        this.tmpColor.copy(s.color).multiplyScalar(fade * 1.4);
+        this.sparkMesh.setColorAt(si, this.tmpColor);
+        si++;
+      }
+      this.sparkMesh.count = si;
+      if (si > 0) {
+        this.sparkMesh.instanceMatrix.needsUpdate = true;
+        if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+      }
+      for (const r of this.rings) {
+        if (!r.active) continue;
+        r.life += frameDt;
+        if (r.life >= r.maxLife) {
+          r.active = false;
+          r.mesh.visible = false;
+          continue;
+        }
+        const t = r.life / r.maxLife;
+        r.mesh.scale.setScalar(1 + (r.maxScale - 1) * t);
+        r.mat.opacity = 0.85 * (1 - t);
       }
     }
 
@@ -652,6 +1180,9 @@ export class TableRenderer {
     this.bumperRings.forEach((mat, i) => {
       this.bumperFlash[i] = Math.max(0, this.bumperFlash[i] - frameDt);
       mat.color.setHex(!reduce && this.bumperFlash[i] > 0 ? C.bumperHit : C.bumperRing);
+      this.bumperBounce[i] = Math.max(0, this.bumperBounce[i] - frameDt);
+      const bScale = !reduce && this.bumperBounce[i] > 0 ? 1 + 0.14 * Math.sin((this.bumperBounce[i] / 0.11) * Math.PI) : 1;
+      this.bumperGroups[i].scale.set(bScale, 1, bScale);
     });
     this.targetMats.forEach((mat, i) => {
       this.targetFlash[i] = Math.max(0, this.targetFlash[i] - frameDt);
@@ -679,6 +1210,20 @@ export class TableRenderer {
       if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
       if (i === 0 && rules.lockLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
     });
+
+    // 地面導引箭頭追逐脈衝
+    const lockActive = rules.lockLit && !rules.multiball;
+    const mbActive = rules.allLit && !rules.multiball;
+    for (let i = 0; i < this.leftArrowMats.length; i++) {
+      const wave = reduce ? 0.85 : 0.45 + 0.55 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
+      this.leftArrowMats[i].opacity = lockActive ? wave : 0.22;
+    }
+    for (let i = 0; i < this.rightArrowMats.length; i++) {
+      const wave = reduce ? 0.85 : 0.45 + 0.55 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
+      this.rightArrowMats[i].opacity = mbActive ? wave : 0.22;
+    }
+    const skillReady = sim.balls.some((b) => b.phase === 'ready' || b.skillArmed);
+    this.skillArrowMat.opacity = skillReady ? (reduce ? 0.85 : 0.45 + 0.45 * pulse) : 0.2;
 
     // 轉輪：轉片角度跟著模擬的累計圈數；剛轉時發亮
     this.spinnerFlap.rotation.x = sim.spinnerTurns * Math.PI * 2;
@@ -709,8 +1254,17 @@ export class TableRenderer {
     } else this.table.position.set(0, 0, 0);
 
     const lane = this.cfg.launchLane;
-    this.plunger.position.z = lane.stopperZ + 2 + sim.charge * this.cfg.plunger.pullbackVisual;
-    (this.plunger.material as THREE.MeshStandardMaterial).emissiveIntensity = sim.charge * 1.5;
+    const pull = sim.charge * this.cfg.plunger.pullbackVisual;
+    this.plunger.position.z = lane.stopperZ + 2 + pull;
+    this.plungerTipMat.emissiveIntensity = sim.charge * 1.5;
+    const springScaleZ = Math.max(0.35, 1 - sim.charge * 0.58);
+    this.plungerSpring.scale.z = springScaleZ;
+    this.plungerSpring.position.z = this.plungerSpringZ0 - pull * 0.15;
+    const [skLo, skHi] = this.cfg.skillShot.speedHint;
+    const pCfg = this.cfg.plunger;
+    const sw0 = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    const sw1 = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    this.skillZoneLedMat.opacity = sim.charge >= sw0 && sim.charge <= sw1 && sim.charge > 0 ? 1 : 0.45;
 
     if (!reduce) this.stars.rotation.y += frameDt * 0.004;
 
@@ -745,6 +1299,7 @@ export class TableRenderer {
         const std = m as THREE.MeshStandardMaterial;
         std.map?.dispose();
         std.emissiveMap?.dispose();
+        std.roughnessMap?.dispose();
         m.dispose();
       }
     });
