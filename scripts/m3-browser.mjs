@@ -12,7 +12,7 @@
 // 用法：先 `npm run dev`，再 `npm run test:m3`
 //   或 node scripts/m3-browser.mjs [網址] [chrome,msedge]
 //   打包版：npm run build && npx vite preview --base /3D_PinBall/ --port 4173 --strictPort
-//           node scripts/m3-browser.mjs http://127.0.0.1:4173/3D_PinBall/ chrome
+//           node scripts/m3-browser.mjs http://127.0.0.1:4173/3D_PinBall/?dev chrome
 import { chromium, devices } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 

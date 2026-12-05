@@ -46,7 +46,11 @@ export function attachTouch(
   };
   const up = (e: PointerEvent) => input.pointerUp(e.pointerId);
 
-  on(els.surface, 'pointerdown', down((e) => (e.clientX < window.innerWidth / 2 ? 'left' : 'right')));
+  on(els.surface, 'pointerdown', down((e) => {
+    const rect = els.surface.getBoundingClientRect();
+    const width = rect.width || window.innerWidth;
+    return e.clientX - rect.left < width / 2 ? 'left' : 'right';
+  }));
   on(els.launch, 'pointerdown', (e) => {
     e.stopPropagation();
     down(() => 'launch', true)(e);

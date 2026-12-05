@@ -10,6 +10,15 @@
  * 畫面則把整個桌面群組繞 X 軸傾斜同一角度。兩邊讀同一份參數，不會各自硬編碼。
  */
 
+export type MissionKind = 'ramps' | 'bumper' | 'combo' | 'spin' | 'target' | 'ramp:left' | 'ramp:right' | 'skill';
+
+export interface MissionSpec {
+  readonly id: string;
+  readonly kind: MissionKind;
+  readonly n: number;
+  readonly label: string;
+}
+
 export type Vec2 = readonly [x: number, z: number];
 /**
  * 高架控制點：x, z, 桌面上高度 y（路面頂面）。
@@ -357,7 +366,7 @@ export const tableConfig = {
         { id: 'targets', kind: 'target', n: 5, label: '打中目標 5 次' },
         { id: 'left3', kind: 'ramp:left', n: 3, label: '左環形高架 3 次' },
         { id: 'combo3', kind: 'combo', n: 3, label: '連續高架 ×3' },
-      ] as { id: string; kind: string; n: number; label: string }[],
+      ] as readonly MissionSpec[],
     },
     /** 加球：本局完成第 atMission 個任務時多給一個球輪（每局最多 maxPerGame 次） */
     extraBall: { atMission: 2, maxPerGame: 1 },
@@ -387,7 +396,7 @@ export const tableConfig = {
   /** 開發用：可重現的測試 */
   /**
    * 搖檯：一次對檯上（已離開發射道）的每顆球加一個速度變化 (cm/s)，以球受到的方向描述。
-   * 冷卻期間再按無效；M1 沒有 tilt 懲罰。
+   * 冷卻期間再按無效；連續快搖會累積傾斜警告並觸發 TILT（見 rules.tilt）。
    */
   nudge: {
     up: [0, -60] as Vec2, // ↑：往上檯推
@@ -429,7 +438,9 @@ type Widen<T> = T extends number
     ? boolean
     : T extends string
       ? string
-      : { readonly [K in keyof T]: Widen<T[K]> };
+      : T extends MissionSpec
+        ? MissionSpec
+        : { readonly [K in keyof T]: Widen<T[K]> };
 export type TableConfig = Widen<typeof tableConfig>;
 
 export const deg = (d: number): number => (d * Math.PI) / 180;

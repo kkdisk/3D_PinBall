@@ -8,55 +8,141 @@ import { LocalPrefs } from './platform/storage';
 import { attachTouch } from './platform/touch';
 import { TableRenderer } from './render/scene';
 import { FixedStepper } from './sim/fixedStep';
-import { runHighSpeedBatch, type BatchResult } from './sim/highSpeedBatch';
+import type { BatchResult } from './sim/highSpeedBatch';
 import { initRapier } from './sim/physics';
+import type { GameEvent } from './sim/simulation';
 import { tableConfig as cfg } from './tableConfig';
+
+function requireEl<T extends HTMLElement = HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing required element: #${id}`);
+  return el as T;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  children?: (Node | string)[],
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (children) node.append(...children);
+  return node;
+}
+
+function kbd(label: string): HTMLElement {
+  return el('kbd', undefined, [label]);
+}
+
+const PLAYER_ACTIONS = new Set<DevAction>(['replay', 'nudgeUp', 'nudgeLeft', 'nudgeRight', 'mute', 'help']);
 
 async function main() {
   await initRapier();
   const params = new URLSearchParams(location.search);
+  const devAllowed = import.meta.env.DEV || params.has('dev');
   const game = new Game(cfg);
   const prefs = new LocalPrefs();
   game.rules.best = prefs.best;
   const sfx = new Sfx(prefs.muted);
 
-  const $ = (id: string) => document.getElementById(id)!;
-  const app = $('app');
-  const hud = $('hud');
-  const scoreEl = $('score');
-  const over = $('over');
-  const help = $('help');
-  const muteBtn = $('mute');
-  const touchLayer = $('touch');
-  const view = new TableRenderer(app, game, cfg);
+  const app = requireEl('app');
+  const hud = requireEl('hud');
+  const scoreEl = requireEl('score');
+  const over = requireEl('over');
+  const help = requireEl('help');
+  const muteBtn = requireEl<HTMLButtonElement>('mute');
+  const touchLayer = requireEl('touch');
+  const touchLaunchBtn = requireEl('touch-launch');
+  const touchNudgeBtn = requireEl('touch-nudge');
+  const loadingEl = document.getElementById('loading');
+
+  let contextBanner: HTMLDivElement | null = null;
+  const showContextBanner = (show: boolean) => {
+    if (show && !contextBanner) {
+      contextBanner = el('div', 'context-lost', ['3D 繪圖環境中斷，正在恢復中…']);
+      contextBanner.setAttribute('role', 'status');
+      document.body.appendChild(contextBanner);
+    } else if (!show && contextBanner) {
+      contextBanner.remove();
+      contextBanner = null;
+    }
+  };
+
+  const view = new TableRenderer(app, game, cfg, {
+    onContextLost: () => showContextBanner(true),
+    onContextRestored: () => showContextBanner(false),
+  });
   const input = new InputState(window, document);
 
-  let devPanel = params.has('dev');
+  let devPanel = devAllowed && params.has('dev');
   hud.classList.toggle('hidden', !devPanel);
-  // 畫質：?fx=low 關 Bloom；?fx=high 一律開；預設依實際幀率自動關
+
+  // 畫質：?fx=low 關 Bloom；?fx=high 一律開；預設在偏好減少動態或低幀率時關閉
   const fxMode = params.get('fx');
-  if (fxMode === 'low') view.setBloom(false);
+  if (fxMode === 'low' || (fxMode !== 'high' && view.prefersReducedMotion)) {
+    view.setBloom(false);
+  }
 
   let batch: BatchResult | null = null;
   let batchRunning = false;
   let fps = 0;
   let seenClears = 0;
-
   let touchOn = false;
-  const touchActive = () => touchOn;
+  let layoutRaf = 0;
+
   const layout = () => {
+    layoutRaf = 0;
     view.topReservePx = scoreEl.getBoundingClientRect().bottom + 4;
     // 手機：底部留給搖檯鈕與擋板提示；發球鍵在右下，與發射道錯開
-    view.bottomReservePx = touchActive() ? 64 : 0;
+    view.bottomReservePx = touchOn ? 64 : 0;
     view.resize();
   };
-  window.addEventListener('resize', layout);
-  window.addEventListener('orientationchange', () => setTimeout(layout, 200));
 
-  // 音效需要使用者手勢才能啟動
-  const unlockAudio = () => sfx.unlock();
+  const scheduleLayout = () => {
+    if (layoutRaf) return;
+    layoutRaf = requestAnimationFrame(layout);
+  };
+
+  window.addEventListener('resize', scheduleLayout);
+  window.visualViewport?.addEventListener('resize', scheduleLayout);
+  if (typeof ResizeObserver !== 'undefined') {
+    const appObserver = new ResizeObserver(scheduleLayout);
+    appObserver.observe(app);
+    const scoreObserver = new ResizeObserver(() => {
+      const reserve = scoreEl.getBoundingClientRect().bottom + 4;
+      // 分數列高度變化很大時（提示出現／消失）不重新取景，只在明顯變高時調整，避免畫面跳動
+      if (Math.abs(reserve - view.topReservePx) > 40) scheduleLayout();
+    });
+    scoreObserver.observe(scoreEl);
+  }
+
+  // 音效需要使用者手勢才能啟動；成功進入 running 後解除一次性監聽
+  const unlockAudio = () => {
+    if (sfx.unlock()) {
+      window.removeEventListener('keydown', unlockAudio, true);
+      window.removeEventListener('pointerdown', unlockAudio, true);
+    }
+  };
   window.addEventListener('keydown', unlockAudio, true);
   window.addEventListener('pointerdown', unlockAudio, true);
+
+  let lastBestSaveAt = -Infinity;
+  const flushBest = () => {
+    if (game.rules.best > prefs.best) {
+      prefs.offerBest(game.rules.best);
+      lastBestSaveAt = performance.now();
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushBest();
+      sfx.suspend();
+    } else {
+      sfx.resume();
+    }
+  });
+  window.addEventListener('pagehide', flushBest);
 
   const setMuted = (m: boolean) => {
     sfx.muted = m;
@@ -68,14 +154,17 @@ async function main() {
   setMuted(prefs.muted);
   muteBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    sfx.unlock();
+    unlockAudio();
     setMuted(!sfx.muted);
-    muteBtn.blur();
+    if (e.detail > 0) muteBtn.blur();
   });
   muteBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   function showTouchUi() {
-    for (const el of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) el.classList.remove('hidden');
+    touchLayer.removeAttribute('aria-hidden');
+    for (const node of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) {
+      node.classList.remove('hidden');
+    }
   }
 
   const doNudge = (dir: 'up' | 'left' | 'right') => {
@@ -84,39 +173,49 @@ async function main() {
 
   const touch = attachTouch(
     input,
-    { surface: touchLayer, launch: $('touch-launch'), nudge: $('touch-nudge') },
+    { surface: touchLayer, launch: touchLaunchBtn, nudge: touchNudgeBtn },
     {
-      onGesture: () => sfx.unlock(),
+      onGesture: unlockAudio,
       onNudge: () => doNudge('up'),
       onActivate: () => {
         touchOn = true;
         touchLayer.classList.remove('hidden');
         help.classList.add('hidden');
         showTouchUi();
-        setTimeout(layout, 0);
+        scheduleLayout();
       },
     },
   );
   // 桌機也要讓滑鼠點畫面能操作擋板（觸控層一直存在，只是提示圖示在手機才顯示）
   touchLayer.classList.remove('hidden');
   if (!touch.active) touchLayer.classList.add('desktop');
-  for (const el of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) el.classList.toggle('hidden', !touch.active);
-
+  for (const node of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) {
+    node.classList.toggle('hidden', !touch.active);
+  }
 
   const runBatch = () => {
     if (batchRunning) return;
     batchRunning = true;
     batch = null;
-    setTimeout(() => {
-      batch = runHighSpeedBatch();
-      batchRunning = false;
-      console.info('[high-speed batch]', batch);
-      (window as unknown as { __lastBatch: BatchResult }).__lastBatch = batch;
+    updateHud();
+    setTimeout(async () => {
+      try {
+        const { runHighSpeedBatch } = await import('./sim/highSpeedBatch');
+        batch = runHighSpeedBatch();
+        console.info('[high-speed batch]', batch);
+        (window as unknown as { __lastBatch: BatchResult }).__lastBatch = batch;
+      } catch (err) {
+        console.error('[high-speed batch failed]', err);
+      } finally {
+        batchRunning = false;
+        if (devPanel) updateHud();
+      }
     }, 30);
   };
 
   let bestAtGameStart = game.rules.best;
   const startGame = () => {
+    flushBest();
     game.newGame();
     bestAtGameStart = game.rules.best;
     sfx.play('start');
@@ -125,7 +224,182 @@ async function main() {
     if (game.rules.state === 'gameOver') startGame();
   };
 
+  // ---- 持續性 DOM 骨架（避免每幀 innerHTML 重建）----
+  const [skLo, skHi] = cfg.skillShot.speedHint;
+  const devHelpBlock = el('div', 'batch', [
+    el('span', 'dim', ['開發：']),
+    kbd('R'),
+    ' 重設球 ',
+    kbd('N'),
+    ' 新局 ',
+    kbd('1'),
+    kbd('2'),
+    kbd('3'),
+    ' 固定發球 ',
+    kbd('T'),
+    ' 高速球',
+    el('br'),
+    kbd('4'),
+    '/',
+    kbd('5'),
+    ' 高架測試球 ',
+    kbd('6'),
+    '/',
+    kbd('7'),
+    ' 內回球道送球 ',
+    kbd('L'),
+    ' 三燈全亮',
+    el('br'),
+    kbd('K'),
+    ' 鎖球燈亮 ',
+    kbd('G'),
+    ' 重力風暴',
+    el('br'),
+    kbd('B'),
+    ' 高速批次 ',
+    kbd('C'),
+    ' 碰撞體 ',
+    kbd('`'),
+    ' 開發面板',
+  ]);
+  const devHintBlock = el('span', 'dim', [el('br'), kbd('`'), ' 開發面板']);
+  const helpTitle = el('b', undefined, ['GRAVITY STATION']);
+  helpTitle.style.color = 'var(--cyan)';
+  help.replaceChildren(
+    helpTitle,
+    ' 重力航站',
+    el('br'),
+    kbd('←'),
+    '/',
+    kbd('Z'),
+    ' 左擋板　',
+    kbd('→'),
+    '/',
+    kbd('/'),
+    ' 右擋板',
+    el('br'),
+    kbd('空白鍵'),
+    ' 按住蓄力、放開發球',
+    el('br'),
+    el('span', 'dim', [`技巧路線：適中力道（約 ${skLo}–${skHi} cm/s）`]),
+    el('br'),
+    el('span', 'dim', ['轉輪轉滿 → 打左環形高架鎖球；鎖 2 顆 → 三球']),
+    el('br'),
+    kbd('↑'),
+    ' 搖檯　',
+    kbd('A'),
+    '/',
+    kbd('D'),
+    ' 往左／右搖 ',
+    el('span', 'dim', ['（太頻繁會傾斜）']),
+    el('br'),
+    kbd('M'),
+    ' 靜音　',
+    kbd('H'),
+    ' 隱藏說明　',
+    kbd('Enter'),
+    ' 再玩一局',
+    devHintBlock,
+    devHelpBlock,
+  );
+
+  function renderHelp() {
+    devHelpBlock.classList.toggle('hidden', !devPanel);
+    devHintBlock.classList.toggle('hidden', !devAllowed || devPanel);
+  }
+  renderHelp();
+
+  // #score 骨架
+  const scorePtsEl = el('div', 'pts', ['0']);
+  const scoreBallSpan = el('span');
+  const lightLampEls = cfg.targets.items.map(() => el('span', 'lamp'));
+  const scoreLightSpan = el('span', undefined, ['燈 ', ...lightLampEls]);
+  const lockLampEls = Array.from({ length: cfg.rules.lock.locksForMultiball }, () => el('span', 'lamp lock'));
+  const lockLitEl = el('b', 'locklit hidden', ['亮']);
+  const scoreLockSpan = el('span', undefined, ['鎖 ', ...lockLampEls, lockLitEl]);
+  const scoreMbSpan = el('span', 'mb hidden');
+  const scoreBestSpan = el('span', 'best');
+  const scoreRowEl = el('div', 'row', [scoreBallSpan, scoreLightSpan, scoreLockSpan, scoreMbSpan, scoreBestSpan]);
+
+  const statusWizardSpan = el('span', 'wizard hidden');
+  const statusTiltSpan = el('span', 'tilt hidden');
+  const statusMissionLabel = document.createTextNode('');
+  const statusMissionProgress = el('b');
+  const statusMissionSpan = el('span', 'mission', [statusMissionLabel, statusMissionProgress]);
+  const statusBonusSpan = el('span', 'bx');
+  const statusSaveSpan = el('span', 'save hidden');
+  const statusWarnSpan = el('span', 'warn hidden');
+  const statusComboSpan = el('span', 'combo hidden');
+  const scoreStatusEl = el('div', 'row status', [
+    statusWizardSpan,
+    statusTiltSpan,
+    statusMissionSpan,
+    statusBonusSpan,
+    statusSaveSpan,
+    statusWarnSpan,
+    statusComboSpan,
+  ]);
+  const scoreHintEl = el('div', 'hint hidden');
+  const popupSlots = [el('div', 'hidden'), el('div', 'hidden')];
+  const scorePopupsEl = el('div', 'popups', popupSlots);
+  scoreEl.replaceChildren(scorePtsEl, scoreRowEl, scoreStatusEl, scoreHintEl, scorePopupsEl);
+
+  // #over 骨架
+  const overTitleEl = el('div', 'title', ['GAME OVER']);
+  overTitleEl.id = 'over-title';
+  const overPtsEl = el('div', 'pts');
+  const overRecordEl = el('div', 'record hidden', ['新紀錄！']);
+  const overBestEl = el('div', 'dim');
+  const overSummaryEl = el('div', 'summary');
+  const overReplayBtn = el('button', undefined, ['再玩一局']);
+  overReplayBtn.type = 'button';
+  overReplayBtn.addEventListener('click', replay);
+  const overCardEl = el('div', 'card', [overTitleEl, overPtsEl, overRecordEl, overBestEl, overSummaryEl, overReplayBtn]);
+  over.replaceChildren(overCardEl);
+
+  // #hud 骨架
+  const hudSpeedVal = el('span');
+  const hudSpeedRow = el('div', 'speed', [hudSpeedVal, ' ', el('small', undefined, ['m/s'])]);
+  const hudVelRow = el('div');
+  const hudBallsPrefix = document.createTextNode('場上 0 顆：');
+  const hudPhasesBold = el('b', undefined, ['—']);
+  const hudBallsRow = el('div', undefined, [hudBallsPrefix, hudPhasesBold]);
+  const hudChargeFill = el('span');
+  const hudChargeBar = el('div', 'charge', [hudChargeFill]);
+  const hudLeftBold = el('b', undefined, ['□']);
+  const hudRightBold = el('b', undefined, ['□']);
+  const hudCtlTail = document.createTextNode('');
+  const hudCtlRow = el('div', undefined, ['擋板 L ', hudLeftBold, '　R ', hudRightBold, hudCtlTail]);
+  const hudStats1Row = el('div');
+  const hudStats2Row = el('div');
+  const hudBadRow = el('div', 'dim');
+  const hudPerfRow = el('div', 'dim');
+  const hudBatchRow = el('div', 'batch hidden');
+  hud.replaceChildren(
+    hudSpeedRow,
+    hudVelRow,
+    hudBallsRow,
+    hudChargeBar,
+    hudCtlRow,
+    hudStats1Row,
+    hudStats2Row,
+    hudBadRow,
+    hudPerfRow,
+    hudBatchRow,
+  );
+
+  let lastHudAt = -Infinity;
   const handle = (a: DevAction) => {
+    if (a === 'devPanel') {
+      if (!devAllowed) return;
+      devPanel = !devPanel;
+      hud.classList.toggle('hidden', !devPanel);
+      renderHelp();
+      if (devPanel) updateHud();
+      return;
+    }
+    if (!PLAYER_ACTIONS.has(a) && !devAllowed && !devPanel) return;
+
     const sim = game.sim;
     switch (a) {
       case 'reset':
@@ -178,11 +452,6 @@ async function main() {
       case 'mute':
         setMuted(!sfx.muted);
         break;
-      case 'devPanel':
-        devPanel = !devPanel;
-        hud.classList.toggle('hidden', !devPanel);
-        renderHelp();
-        break;
       case 'batch':
         runBatch();
         break;
@@ -195,51 +464,29 @@ async function main() {
     }
   };
 
-  over.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('button')) replay();
-  });
-
-  // 測試／自動化用的掛勾
-  Object.assign(window, {
-    __gs: {
-      game,
-      get sim() {
-        return game.sim;
+  if (devAllowed) {
+    Object.assign(window, {
+      __gs: {
+        game,
+        get sim() {
+          return game.sim;
+        },
+        rules: game.rules,
+        input,
+        cfg,
+        view,
+        sfx,
+        prefs,
+        touch,
+        showTouchUi,
+        runBatch: async () => {
+          const { runHighSpeedBatch } = await import('./sim/highSpeedBatch');
+          return runHighSpeedBatch();
+        },
+        action: handle,
       },
-      rules: game.rules,
-      input,
-      cfg,
-      view,
-      sfx,
-      prefs,
-      touch,
-      showTouchUi,
-      runBatch: () => runHighSpeedBatch(),
-      action: handle,
-    },
-  });
-
-  const [skLo, skHi] = cfg.skillShot.speedHint;
-  function renderHelp() {
-    help.innerHTML = `
-      <b style="color:var(--cyan)">GRAVITY STATION</b> 重力航站<br>
-      <kbd>←</kbd>/<kbd>Z</kbd> 左擋板　<kbd>→</kbd>/<kbd>/</kbd> 右擋板<br>
-      <kbd>空白鍵</kbd> 按住蓄力、放開發球<br>
-      <span class="dim">技巧路線：適中力道（約 ${skLo}–${skHi} cm/s）</span><br>
-      <span class="dim">轉輪轉滿 → 打左環形高架鎖球；鎖 2 顆 → 三球</span><br>
-      <kbd>↑</kbd> 搖檯　<kbd>A</kbd>/<kbd>D</kbd> 往左／右搖 <span class="dim">（太頻繁會傾斜）</span><br>
-      <kbd>M</kbd> 靜音　<kbd>H</kbd> 隱藏說明　<kbd>Enter</kbd> 再玩一局
-      ${
-        devPanel
-          ? `<div class="batch"><span class="dim">開發：</span><kbd>R</kbd> 重設球 <kbd>N</kbd> 新局
-             <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 固定發球 <kbd>T</kbd> 高速球<br>
-             <kbd>4</kbd>/<kbd>5</kbd> 高架測試球 <kbd>6</kbd>/<kbd>7</kbd> 內回球道送球 <kbd>L</kbd> 三燈全亮<br>
-             <kbd>K</kbd> 鎖球燈亮 <kbd>G</kbd> 重力風暴<br>
-             <kbd>B</kbd> 高速批次 <kbd>C</kbd> 碰撞體 <kbd>\`</kbd> 開發面板</div>`
-          : `<br><span class="dim"><kbd>\`</kbd> 開發面板</span>`
-      }`;
+    });
   }
-  renderHelp();
 
   const stepper = new FixedStepper(cfg.physics.fixedDt, cfg.physics.maxSubSteps, cfg.physics.maxFrameDelta);
   let last = performance.now();
@@ -317,6 +564,147 @@ async function main() {
     prevState = game.rules.state;
   }
 
+  let overOpen = false;
+  function updateScore() {
+    const r = game.rules;
+    const sim = game.sim;
+
+    scorePtsEl.textContent = r.score.toLocaleString();
+    scoreBallSpan.textContent = `球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}`;
+    for (let i = 0; i < lightLampEls.length; i++) {
+      lightLampEls[i].classList.toggle('lit', !!r.lights[i]);
+    }
+    for (let i = 0; i < lockLampEls.length; i++) {
+      lockLampEls[i].classList.toggle('lit', i < r.locked);
+    }
+    lockLitEl.classList.toggle('hidden', !r.lockLit);
+    lockLitEl.textContent = r.lockLit ? '亮' : '';
+
+    scoreMbSpan.classList.toggle('hidden', !r.multiball);
+    if (r.multiball) {
+      const mbx = r.multiballX(game);
+      scoreMbSpan.textContent = `${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}`;
+    } else {
+      scoreMbSpan.textContent = '';
+    }
+    scoreBestSpan.textContent = `最高 ${r.best.toLocaleString()}`;
+
+    const playing = r.state === 'playing';
+    scoreStatusEl.classList.toggle('hidden', !playing);
+    if (playing) {
+      const wiz = r.wizardActive;
+      const tilt = !wiz && r.tilted;
+      const normal = !wiz && !tilt;
+      statusWizardSpan.classList.toggle('hidden', !wiz);
+      statusWizardSpan.textContent = wiz
+        ? `${cfg.rules.wizard.label} ×${cfg.rules.wizard.multiplier}　${Math.ceil(r.wizardRemaining)}s　+${r.wizardScore.toLocaleString()}`
+        : '';
+      statusTiltSpan.classList.toggle('hidden', !tilt);
+      statusTiltSpan.textContent = tilt ? 'TILT 傾斜 — 擋板鎖住，等球落下' : '';
+      statusMissionSpan.classList.toggle('hidden', !normal);
+      statusBonusSpan.classList.toggle('hidden', !normal);
+      statusSaveSpan.classList.toggle('hidden', !normal || !r.saveActive);
+      statusWarnSpan.classList.toggle('hidden', !normal || r.tiltWarnings <= 0);
+      statusComboSpan.classList.toggle('hidden', !normal || r.combo < 2);
+      if (normal) {
+        const m = r.mission;
+        statusMissionLabel.nodeValue = `任務 ${m.label} `;
+        statusMissionProgress.textContent = `${m.progress}/${m.n}`;
+        statusBonusSpan.textContent = `結算 ×${r.bonusX}`;
+        statusSaveSpan.textContent = r.saveActive ? `保護 ${Math.ceil(r.saveRemaining)}s` : '';
+        statusWarnSpan.textContent = r.tiltWarnings > 0 ? `警告 ${r.tiltWarnings}/${cfg.rules.tilt.warnings}` : '';
+        statusComboSpan.textContent = r.combo >= 2 ? `連續 ×${r.combo}` : '';
+      } else {
+        statusMissionLabel.nodeValue = '';
+        statusMissionProgress.textContent = '';
+        statusBonusSpan.textContent = '';
+        statusSaveSpan.textContent = '';
+        statusWarnSpan.textContent = '';
+        statusComboSpan.textContent = '';
+      }
+    }
+
+    const ready = playing && !!sim.readyBall && sim.balls.length === 1;
+    scoreHintEl.classList.toggle('hidden', !ready);
+    scoreHintEl.textContent = ready ? (touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射') : '';
+
+    const pops = r.popups.slice(-2);
+    for (let i = 0; i < popupSlots.length; i++) {
+      const p = pops[i];
+      const slot = popupSlots[i];
+      slot.classList.toggle('hidden', !p);
+      slot.textContent = p ? `${p.text}${p.points ? ` +${p.points.toLocaleString()}` : ''}` : '';
+    }
+
+    const isOver = r.state === 'gameOver';
+    if (isOver) {
+      const record = r.score > 0 && r.score >= r.best && r.score > bestAtGameStart;
+      overPtsEl.textContent = r.score.toLocaleString();
+      overRecordEl.classList.toggle('hidden', !record);
+      overRecordEl.textContent = record ? '新紀錄！' : '';
+      overBestEl.textContent = `最高分 ${r.best.toLocaleString()}`;
+      overSummaryEl.textContent =
+        `任務 ${r.stats.missionsCompleted}　結算 +${r.stats.bonusTotal.toLocaleString()}` +
+        `${r.stats.multiball3Starts ? '　三球 ' + r.stats.multiball3Starts : ''}` +
+        `${r.stats.wizardStarts ? '　風暴 +' + r.stats.wizardBonus.toLocaleString() : ''}` +
+        `　最多連續 ×${Math.max(1, r.stats.maxCombo)}` +
+        `${r.stats.extraBalls ? '　加球 ' + r.stats.extraBalls : ''}`;
+      overReplayBtn.textContent = `再玩一局${touch.active ? '' : '（Enter）'}`;
+    }
+    if (isOver !== overOpen) {
+      overOpen = isOver;
+      over.classList.toggle('hidden', !isOver);
+      if (isOver) overReplayBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function updateHud() {
+    const sim = game.sim;
+    const v = sim.ballSpeed();
+    const c = sim.counters;
+    const ctl = input.controls();
+    const bad = c.tunnels + c.penetrations + c.escapes + c.stucks + c.layerHits;
+    const st = game.rules.stats;
+    const phaseLabel: Record<string, string> = { ready: '待發', lane: '發射道', play: '場上' };
+    const phases = sim.balls.map((b) => phaseLabel[b.phase]).join('、') || '—';
+
+    hudSpeedVal.textContent = (v / 100).toFixed(2);
+    hudVelRow.textContent = `球速 ${v.toFixed(0)} cm/s　最高 ${sim.maxSpeed.toFixed(0)}　上次發球 ${sim.lastLaunchSpeed.toFixed(0)}`;
+    hudBallsPrefix.nodeValue = `場上 ${sim.balls.length} 顆：`;
+    hudPhasesBold.textContent = phases;
+    hudChargeFill.style.width = `${(sim.charge * 100).toFixed(0)}%`;
+    hudLeftBold.className = ctl.left ? 'on' : '';
+    hudLeftBold.textContent = ctl.left ? '■' : '□';
+    hudRightBold.className = ctl.right ? 'on' : '';
+    hudRightBold.textContent = ctl.right ? '■' : '□';
+    hudCtlTail.nodeValue = `　按住 ${input.pressedCount}（觸控 ${input.pointerCount}）　失焦清除 ${input.clears}`;
+    hudStats1Row.textContent = `搖檯 ${c.nudges}　發球 ${c.launches}　落球 ${c.drains}　彈跳柱 ${st.bumperHits}　目標 ${st.targetHits}`;
+    hudStats2Row.textContent = `高架 左 ${st.rampCompletions.left ?? 0} 右 ${st.rampCompletions.right ?? 0}　技巧 ${st.skillShots}　雙球 ${st.multiballStarts}`;
+    hudBadRow.className = bad ? 'ng' : 'dim';
+    hudBadRow.textContent = `穿牆/穿板 ${c.tunnels}　嵌入 ${c.penetrations}　出界 ${c.escapes}　卡死 ${c.stucks}　上下層 ${c.layerHits}`;
+    hudPerfRow.textContent = `${fps.toFixed(0)} fps　Bloom ${view.bloomEnabled ? '開' : '關'}　音效 ${sfx.muted ? '靜音' : sfx.state}　最高分保存 ${prefs.persisted ? '是' : '否'}　未模擬 ${stepper.dropped.toFixed(1)} s`;
+
+    if (batchRunning) {
+      hudBatchRow.className = 'batch';
+      hudBatchRow.textContent = '高速批次測試執行中…';
+    } else if (batch) {
+      const fails = batch.runs.filter((r) => !r.passed);
+      const t = batch.totals;
+      hudBatchRow.className = `batch ${batch.passed ? 'ok' : 'ng'}`;
+      const lines: (Node | string)[] = [
+        `高速批次：${batch.passed ? '通過' : '失敗'} ${batch.runs.length - fails.length}/${batch.runs.length}` +
+          `（發球 ${batch.launchSpeed} cm/s，落球 ${t.drains}，穿透 ${t.tunnels + t.penetrations}，` +
+          `出界 ${t.escapes}，卡死 ${t.stucks}，上下層 ${t.layerHits}，${(batch.ms / 1000).toFixed(1)} s）`,
+      ];
+      for (const f of fails) {
+        lines.push(el('br'), `#${f.run}: ${f.violations.map((x) => x.type + ' ' + (x.detail ?? '')).join('; ')}`);
+      }
+      hudBatchRow.replaceChildren(...lines);
+    } else {
+      hudBatchRow.className = 'batch hidden';
+    }
+  }
+
   function frame(now: number) {
     const delta = Math.min((now - last) / 1000, cfg.physics.maxFrameDelta);
     const steps = stepper.advance((now - last) / 1000);
@@ -341,117 +729,32 @@ async function main() {
     }
 
     const controls = input.controls();
-    const h0 = game.history.length;
-    for (let i = 0; i < steps; i++) game.step(controls);
-    const fresh = game.history.slice(h0);
+    const fresh: (GameEvent & { t: number })[] = [];
+    for (let i = 0; i < steps; i++) fresh.push(...game.step(controls));
     for (const e of fresh) view.onEvent(e);
+
+    const ballLostThisFrame = game.rules.stats.ballsLost > prevBallsLost;
     sounds(fresh);
-    if (game.rules.best > prefs.best) prefs.offerBest(game.rules.best);
+
+    if (game.rules.best > prefs.best) {
+      if (game.rules.state === 'gameOver' || ballLostThisFrame || now - lastBestSaveAt >= 200) {
+        prefs.offerBest(game.rules.best);
+        lastBestSaveAt = now;
+      }
+    }
 
     view.render(delta);
     updateScore();
-    if (devPanel) updateHud();
+    if (devPanel && now - lastHudAt >= 100) {
+      lastHudAt = now;
+      updateHud();
+    }
     requestAnimationFrame(frame);
   }
 
-  let lastScoreHtml = '';
-  let lastOver = '';
-  function updateScore() {
-    const r = game.rules;
-    const sim = game.sim;
-    const lamps = r.lights.map((l) => `<span class="lamp ${l ? 'lit' : ''}"></span>`).join('');
-    const mbx = r.multiballX(game);
-    const mb = r.multiball ? `<span class="mb">${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}</span>` : '';
-    const L = cfg.rules.lock;
-    const lockLamps = Array.from({ length: L.locksForMultiball }, (_, i) => `<span class="lamp lock ${i < r.locked ? 'lit' : ''}"></span>`).join('');
-    const lock = `<span>鎖 ${lockLamps}${r.lockLit ? '<b class="locklit">亮</b>' : ''}</span>`;
-    const pops = r.popups
-      .slice(-2)
-      .map((p) => `<div>${p.text}${p.points ? ` +${p.points.toLocaleString()}` : ''}</div>`)
-      .join('');
-    const ready = r.state === 'playing' && sim.readyBall && sim.balls.length === 1;
-    const hint = ready ? `<div class="hint">${touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射'}</div>` : '';
-    const html = `
-      <div class="pts">${r.score.toLocaleString()}</div>
-      <div class="row"><span>球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}</span><span>燈 ${lamps}</span>${lock}${mb}<span class="best">最高 ${r.best.toLocaleString()}</span></div>
-      ${statusRow()}
-      ${hint}<div class="popups">${pops}</div>`;
-    if (html !== lastScoreHtml) {
-      scoreEl.innerHTML = html;
-      lastScoreHtml = html;
-      const reserve = scoreEl.getBoundingClientRect().bottom + 4;
-      // 分數列高度變化很大時（提示出現／消失）不重新取景，只在明顯變高時調整，避免畫面跳動
-      if (Math.abs(reserve - view.topReservePx) > 40) layout();
-    }
-    const record = r.score > 0 && r.score >= r.best && r.score > bestAtGameStart;
-    const overHtml =
-      r.state === 'gameOver'
-        ? `<div class="card"><div class="title">GAME OVER</div><div class="pts">${r.score.toLocaleString()}</div>
-           ${record ? '<div class="record">新紀錄！</div>' : ''}
-           <div class="dim">最高分 ${r.best.toLocaleString()}</div>
-           <div class="summary">任務 ${r.stats.missionsCompleted}　結算 +${r.stats.bonusTotal.toLocaleString()}${r.stats.multiball3Starts ? '　三球 ' + r.stats.multiball3Starts : ''}${r.stats.wizardStarts ? '　風暴 +' + r.stats.wizardBonus.toLocaleString() : ''}　最多連續 ×${Math.max(1, r.stats.maxCombo)}${r.stats.extraBalls ? '　加球 ' + r.stats.extraBalls : ''}</div>
-           <button type="button">再玩一局${touch.active ? '' : '（Enter）'}</button></div>`
-        : '';
-    if (overHtml !== lastOver) {
-      over.innerHTML = overHtml;
-      over.classList.toggle('hidden', !overHtml);
-      lastOver = overHtml;
-    }
-  }
-
-  /** M3 狀態列：傾斜 > 任務進度、結算倍率、球保護倒數、警告、連續 */
-  function statusRow(): string {
-    const r = game.rules;
-    if (r.state !== 'playing') return '';
-    if (r.wizardActive)
-      return `<div class="row status"><span class="wizard">${cfg.rules.wizard.label} ×${cfg.rules.wizard.multiplier}　${Math.ceil(r.wizardRemaining)}s　+${r.wizardScore.toLocaleString()}</span></div>`;
-    if (r.tilted) return `<div class="row status"><span class="tilt">TILT 傾斜 — 擋板鎖住，等球落下</span></div>`;
-    const m = r.mission;
-    const parts = [
-      `<span class="mission">任務 ${m.label} <b>${m.progress}/${m.n}</b></span>`,
-      `<span class="bx">結算 ×${r.bonusX}</span>`,
-    ];
-    if (r.saveActive) parts.push(`<span class="save">保護 ${Math.ceil(r.saveRemaining)}s</span>`);
-    if (r.tiltWarnings > 0) parts.push(`<span class="warn">警告 ${r.tiltWarnings}/${cfg.rules.tilt.warnings}</span>`);
-    if (r.combo >= 2) parts.push(`<span class="combo">連續 ×${r.combo}</span>`);
-    return `<div class="row status">${parts.join('')}</div>`;
-  }
-
-  function updateHud() {
-    const sim = game.sim;
-    const v = sim.ballSpeed();
-    const c = sim.counters;
-    const ctl = input.controls();
-    const bad = c.tunnels + c.penetrations + c.escapes + c.stucks + c.layerHits;
-    const st = game.rules.stats;
-    let batchHtml = '';
-    if (batchRunning) batchHtml = `<div class="batch">高速批次測試執行中…</div>`;
-    else if (batch) {
-      const fails = batch.runs.filter((r) => !r.passed);
-      const t = batch.totals;
-      batchHtml = `<div class="batch ${batch.passed ? 'ok' : 'ng'}">
-        高速批次：${batch.passed ? '通過' : '失敗'} ${batch.runs.length - fails.length}/${batch.runs.length}
-        （發球 ${batch.launchSpeed} cm/s，落球 ${t.drains}，穿透 ${t.tunnels + t.penetrations}，
-        出界 ${t.escapes}，卡死 ${t.stucks}，上下層 ${t.layerHits}，${(batch.ms / 1000).toFixed(1)} s）
-        ${fails.map((f) => `<br>#${f.run}: ${f.violations.map((x) => x.type + ' ' + (x.detail ?? '')).join('; ')}`).join('')}
-      </div>`;
-    }
-    const phaseLabel: Record<string, string> = { ready: '待發', lane: '發射道', play: '場上' };
-    const phases = sim.balls.map((b) => phaseLabel[b.phase]).join('、') || '—';
-    hud.innerHTML = `
-      <div class="speed">${(v / 100).toFixed(2)} <small>m/s</small></div>
-      <div>球速 ${v.toFixed(0)} cm/s　最高 ${sim.maxSpeed.toFixed(0)}　上次發球 ${sim.lastLaunchSpeed.toFixed(0)}</div>
-      <div>場上 ${sim.balls.length} 顆：<b>${phases}</b></div>
-      <div class="charge"><span style="width:${(sim.charge * 100).toFixed(0)}%"></span></div>
-      <div>擋板 L <b class="${ctl.left ? 'on' : ''}">${ctl.left ? '■' : '□'}</b>　R <b class="${ctl.right ? 'on' : ''}">${ctl.right ? '■' : '□'}</b>　按住 ${input.pressedCount}（觸控 ${input.pointerCount}）　失焦清除 ${input.clears}</div>
-      <div>搖檯 ${c.nudges}　發球 ${c.launches}　落球 ${c.drains}　彈跳柱 ${st.bumperHits}　目標 ${st.targetHits}</div>
-      <div>高架 左 ${st.rampCompletions.left ?? 0} 右 ${st.rampCompletions.right ?? 0}　技巧 ${st.skillShots}　雙球 ${st.multiballStarts}</div>
-      <div class="${bad ? 'ng' : 'dim'}">穿牆/穿板 ${c.tunnels}　嵌入 ${c.penetrations}　出界 ${c.escapes}　卡死 ${c.stucks}　上下層 ${c.layerHits}</div>
-      <div class="dim">${fps.toFixed(0)} fps　Bloom ${view.bloomEnabled ? '開' : '關'}　音效 ${sfx.muted ? '靜音' : sfx.state}　最高分保存 ${prefs.persisted ? '是' : '否'}　未模擬 ${stepper.dropped.toFixed(1)} s</div>
-      ${batchHtml}`;
-  }
-
+  updateScore();
   layout();
+  loadingEl?.remove();
   requestAnimationFrame((t) => {
     last = t;
     requestAnimationFrame(frame);
@@ -460,5 +763,9 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
-  document.body.insertAdjacentHTML('beforeend', `<pre class="fatal">${String(err?.stack ?? err)}</pre>`);
+  document.getElementById('loading')?.remove();
+  const pre = document.createElement('pre');
+  pre.className = 'fatal';
+  pre.textContent = String(err?.stack ?? err);
+  document.body.appendChild(pre);
 });

@@ -35,6 +35,7 @@ export class Sfx {
   muted: boolean;
   private ctx: Ctx | null = null;
   private master: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private noise: AudioBuffer | null = null;
   private readonly lastAt = new Map<SoundName, number>();
   /** 實際送出的音效次數（測試用；靜音或節流時不算） */
@@ -48,18 +49,30 @@ export class Sfx {
     return this.ctx?.state ?? 'none';
   }
 
-  /** 在使用者手勢裡呼叫：建立或喚醒 AudioContext */
-  unlock(): void {
+  /** 在使用者手勢裡呼叫：建立或喚醒 AudioContext；回傳是否已進入 running */
+  unlock(): boolean {
     const AC: typeof AudioContext | undefined =
       typeof window !== 'undefined'
         ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
         : undefined;
-    if (!AC) return;
+    if (!AC) return false;
     if (!this.ctx) {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.35;
-      this.master.connect(this.ctx.destination);
+      if (typeof this.ctx.createDynamicsCompressor === 'function') {
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -12;
+        comp.knee.value = 18;
+        comp.ratio.value = 8;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.15;
+        this.compressor = comp;
+        this.master.connect(comp);
+        comp.connect(this.ctx.destination);
+      } else {
+        this.master.connect(this.ctx.destination);
+      }
       const len = Math.floor(this.ctx.sampleRate * 0.5);
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0);
@@ -69,7 +82,33 @@ export class Sfx {
         d[i] = (seed / 0x7fffffff) * 2 - 1;
       }
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    return this.ctx.state === 'running';
+  }
+
+  suspend(): void {
+    if (this.ctx?.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  resume(): void {
+    if (!this.muted && this.ctx?.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
+  dispose(): void {
+    if (this.ctx) {
+      void this.ctx.close().catch(() => {});
+    }
+    this.ctx = null;
+    this.master = null;
+    this.compressor = null;
+    this.noise = null;
+    this.lastAt.clear();
   }
 
   play(name: SoundName, intensity = 1): void {
@@ -186,6 +225,10 @@ export class Sfx {
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
     this.env(g, t0, dur, vol);
     o.connect(g).connect(this.master!);
+    o.onended = () => {
+      o.disconnect();
+      g.disconnect();
+    };
     o.start(t0);
     o.stop(t0 + dur + 0.02);
   }
@@ -201,6 +244,11 @@ export class Sfx {
     const g = ctx.createGain();
     this.env(g, t0, dur, vol);
     src.connect(f).connect(g).connect(this.master!);
+    src.onended = () => {
+      src.disconnect();
+      f.disconnect();
+      g.disconnect();
+    };
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }
@@ -219,6 +267,11 @@ export class Sfx {
     const g = ctx.createGain();
     this.env(g, t0, dur, vol);
     src.connect(f).connect(g).connect(this.master!);
+    src.onended = () => {
+      src.disconnect();
+      f.disconnect();
+      g.disconnect();
+    };
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }

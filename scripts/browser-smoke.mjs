@@ -267,8 +267,8 @@ for (const channel of channels) {
   await page.keyboard.press('KeyC');
 
   // --- 高速批次（瀏覽器內，與 vitest 同一份程式）---
-  const batch = await page.evaluate(() => {
-    const b = window.__gs.runBatch();
+  const batch = await page.evaluate(async () => {
+    const b = await window.__gs.runBatch();
     return { passed: b.passed, runs: b.runs.length, ok: b.runs.filter((r) => r.passed).length, totals: b.totals, ms: b.ms };
   });
   check(`瀏覽器內高速批次 ${batch.runs} 次`, batch.passed,

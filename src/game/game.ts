@@ -116,14 +116,17 @@ export class Game implements RulesHost {
     if (!this.rules.multiball) this.rules.lights = this.rules.lights.map(() => true);
   }
 
-  step(controls: Controls = IDLE): void {
+  step(controls: Controls = IDLE): (GameEvent & { t: number })[] {
     let c = controls;
     if (this.rules.state === 'gameOver') c = { ...c, launch: false };
     // 傾斜：擋板失效，直到這個球輪的球全部落下
     if (this.rules.tilted) c = { ...c, left: false, right: false };
     this.sim.step(c);
+    const emitted: (GameEvent & { t: number })[] = [];
     for (const e of this.sim.takeGameEvents()) {
-      this.history.push({ ...e, t: this.sim.time });
+      const stamped = { ...e, t: this.sim.time };
+      emitted.push(stamped);
+      this.history.push(stamped);
       if (this.history.length > 500) this.history.shift();
       this.rules.handle(e, this);
     }
@@ -136,5 +139,6 @@ export class Game implements RulesHost {
       }
     }
     this.rules.tick(this.sim.dt);
+    return emitted;
   }
 }

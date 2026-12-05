@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --cyan: #22e6ff;
   --magenta: #ff3df0;
   --amber: #ffc030;
@@ -7,11 +8,19 @@
   --edge: rgba(34, 230, 255, 0.35);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 html,
 body {
   margin: 0;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   background: #03040c;
@@ -22,11 +31,47 @@ body {
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
 }
+#app {
+  position: fixed;
+  inset: 0;
+}
 #app canvas {
   display: block;
 }
 .hidden {
   display: none !important;
+}
+
+/* ---- 載入畫面 ---- */
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #03040c;
+  color: var(--cyan);
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+#loading p {
+  margin: 0;
+}
+.loading-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(34, 230, 255, 0.2);
+  border-top-color: var(--cyan);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* ---- 分數列 ---- */
@@ -160,7 +205,7 @@ body {
 #mute {
   position: fixed;
   top: calc(10px + var(--safe-top));
-  right: 10px;
+  right: calc(10px + var(--safe-right));
   z-index: 6;
   width: 40px;
   height: 40px;
@@ -178,6 +223,14 @@ body {
   text-decoration: line-through;
 }
 
+#mute:focus-visible,
+#over button:focus-visible,
+#touch-launch:focus-visible,
+#touch-nudge:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
 /* ---- 說明 / 開發 HUD ---- */
 #hud,
 #help {
@@ -192,10 +245,10 @@ body {
   z-index: 4;
 }
 #hud {
-  left: 10px;
+  left: calc(10px + var(--safe-left));
 }
 #help {
-  right: 60px;
+  right: calc(60px + var(--safe-right));
 }
 .speed {
   font-size: 26px;
@@ -268,10 +321,10 @@ kbd {
   border-radius: 12px;
 }
 #touch .zone.left {
-  left: 4%;
+  left: calc(4% + var(--safe-left));
 }
 #touch .zone.right {
-  right: calc(4% + 64px);
+  right: calc(4% + 64px + var(--safe-right));
   width: 26%;
 }
 #touch-launch,
@@ -289,7 +342,7 @@ kbd {
   touch-action: none;
 }
 #touch-launch {
-  right: 10px;
+  right: calc(10px + var(--safe-right));
   bottom: calc(6px + var(--safe-bottom));
   width: 64px;
   height: 64px;
@@ -373,6 +426,27 @@ kbd {
   z-index: 20;
 }
 
+.context-lost {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 16;
+  padding: 12px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--amber);
+  background: rgba(10, 14, 40, 0.92);
+  color: var(--amber);
+  font-weight: 700;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-spinner {
+    animation: none;
+  }
+}
+
 /* ---- 窄螢幕（手機直向） ---- */
 @media (max-width: 700px) {
   body {
@@ -381,11 +455,10 @@ kbd {
   #score {
     top: calc(4px + var(--safe-top));
     min-width: 0;
-    width: calc(100% - 70px);
-    left: 8px;
+    width: calc(100% - 70px - var(--safe-left) - var(--safe-right));
+    left: calc(8px + var(--safe-left));
     transform: none;
     padding: 2px 8px 4px;
-    box-sizing: border-box;
   }
   #score .pts {
     font-size: 26px;
@@ -400,14 +473,14 @@ kbd {
   }
   #mute {
     top: calc(8px + var(--safe-top));
-    right: 8px;
+    right: calc(8px + var(--safe-right));
   }
   #help {
     display: none;
   }
   #hud {
     top: auto;
-    bottom: 140px;
+    bottom: calc(140px + var(--safe-bottom));
     max-width: 70%;
     font-size: 11px;
   }

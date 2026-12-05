@@ -275,19 +275,29 @@ export class PhysicsWorld {
    * Rapier 的碰撞事件也會被預測接觸（球還沒碰到、只是速度朝向它）觸發，所以不用事件判定計分。
    */
   touching(ball: RAPIER.Collider): number[] {
-    const eps = this.cfg.ball.touchDistance;
     const out: number[] = [];
+    this.forEachTouching(ball, (handle) => out.push(handle));
+    return out;
+  }
+
+  /** 無配置版本：清空並填入目前接觸中的碰撞體 handle，避免物理熱迴圈反覆建立陣列 */
+  fillTouching(ball: RAPIER.Collider, out: Set<number>): void {
+    out.clear();
+    this.forEachTouching(ball, (handle) => out.add(handle));
+  }
+
+  private forEachTouching(ball: RAPIER.Collider, onHit: (handle: number) => void): void {
+    const eps = this.cfg.ball.touchDistance;
     this.world.contactPairsWith(ball, (other) => {
       this.world.contactPair(ball, other, (m) => {
         for (let k = 0; k < m.numContacts(); k++) {
           if (m.contactDist(k) <= eps) {
-            out.push(other.handle);
+            onHit(other.handle);
             return;
           }
         }
       });
     });
-    return out;
   }
 
   /**

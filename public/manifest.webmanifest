@@ -1,0 +1,17 @@
+{
+  "name": "Gravity Station 重力航站",
+  "short_name": "Gravity Station",
+  "description": "3D 霓虹太空彈珠檯 — 支援鍵盤與手機多指觸控。",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#03040c",
+  "theme_color": "#03040c",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

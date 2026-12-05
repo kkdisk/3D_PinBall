@@ -90,6 +90,8 @@ export interface Ball {
   bumperTouch: number[];
   /** 上一步真的碰到的碰撞體 */
   touching: Set<number>;
+  /** 本步暫存集合（與 touching 輪替使用，避免 120Hz 熱迴圈配置） */
+  nextTouching: Set<number>;
   maxSpeed: number;
   /** 上次穿過轉輪的時間（冷卻用） */
   spinnerAt: number;
@@ -223,6 +225,7 @@ export class Simulation {
       targetCd: this.geom.targets.map(() => 0),
       bumperTouch: this.geom.bumpers.map(() => 0),
       touching: new Set(),
+      nextTouching: new Set(),
       maxSpeed: 0,
       spinnerAt: -Infinity,
     };
@@ -391,7 +394,8 @@ export class Simulation {
     for (const b of this.balls) {
       for (let i = 0; i < b.bumperCd.length; i++) b.bumperCd[i] = Math.max(0, b.bumperCd[i] - dt);
       for (let i = 0; i < b.targetCd.length; i++) b.targetCd[i] = Math.max(0, b.targetCd[i] - dt);
-      const now = new Set(this.phys.touching(b.collider));
+      this.phys.fillTouching(b.collider, b.nextTouching);
+      const now = b.nextTouching;
       for (const h of now) {
         const info = this.phys.info.get(h);
         if (!info || info.kind === 'ball') continue;
@@ -406,6 +410,7 @@ export class Simulation {
         }
         if (began) this.onTouchBegin(b, info);
       }
+      b.nextTouching = b.touching;
       b.touching = now;
     }
 

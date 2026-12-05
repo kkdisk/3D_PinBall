@@ -2,26 +2,32 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#03040c" />
+    <meta name="description" content="Gravity Station 重力航站 — 3D 霓虹太空彈珠檯，支援鍵盤與手機多指觸控。" />
     <title>Gravity Station 重力航站</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app"></div>
-    <!-- 觸控層：左半邊＝左擋板、右半邊＝右擋板（手機才顯示提示） -->
-    <div id="touch" class="hidden" aria-hidden="true">
-      <div class="zone left"><span>左擋板</span></div>
-      <div class="zone right"><span>右擋板</span></div>
-      <button id="touch-nudge" type="button">搖</button>
-      <button id="touch-launch" type="button">發球<small>按住蓄力</small></button>
+    <main id="app" aria-label="Gravity Station 3D 彈珠檯"></main>
+    <div id="loading" role="status" aria-live="polite">
+      <div class="loading-spinner" aria-hidden="true"></div>
+      <p>載入 Gravity Station…</p>
     </div>
-    <div id="score"></div>
+    <!-- 觸控層：左半邊＝左擋板、右半邊＝右擋板（手機才顯示提示） -->
+    <div id="touch" class="hidden">
+      <div class="zone left" aria-hidden="true"><span>左擋板</span></div>
+      <div class="zone right" aria-hidden="true"><span>右擋板</span></div>
+      <button id="touch-nudge" type="button" aria-label="搖檯">搖</button>
+      <button id="touch-launch" type="button" aria-label="發球，按住蓄力">發球<small>按住蓄力</small></button>
+    </div>
+    <div id="score" role="region" aria-label="計分板"></div>
     <button id="mute" type="button" title="靜音（M）" aria-label="靜音">♪</button>
     <div id="help"></div>
-    <div id="hud" class="hidden"></div>
-    <div id="over" class="hidden"></div>
+    <div id="hud" class="hidden" role="status"></div>
+    <div id="over" class="hidden" role="dialog" aria-modal="true" aria-labelledby="over-title"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

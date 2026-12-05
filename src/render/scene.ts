@@ -51,17 +51,25 @@ export interface ScreenRect {
   bottom: number;
 }
 
+export interface RendererOptions {
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+}
+
 export class TableRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly table = new THREE.Group();
+  private readonly container: HTMLElement;
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
   bloomEnabled = true;
   private readonly ballGeo: THREE.SphereGeometry;
   private readonly ballMat: THREE.MeshStandardMaterial;
+  private readonly envRT: THREE.WebGLRenderTarget;
   private readonly balls = new Map<number, THREE.Mesh>();
+  private readonly aliveIds = new Set<number>();
   private readonly flippers: THREE.Mesh[] = [];
   private readonly flipperGlow: THREE.LineBasicMaterial[] = [];
   private readonly gate: THREE.Object3D;
@@ -80,7 +88,7 @@ export class TableRenderer {
   private readonly spinnerFlap: THREE.Object3D;
   private readonly spinnerMat: THREE.MeshStandardMaterial;
   private spinnerFlash = 0;
-  private readonly floorMat: THREE.MeshStandardMaterial;
+  readonly floorMat: THREE.MeshStandardMaterial;
   private readonly debugLines: THREE.LineSegments;
   /** 桌面外框八個角（桌面座標），自動取景用 */
   private readonly bounds: THREE.Vector3[] = [];
@@ -89,21 +97,52 @@ export class TableRenderer {
   bottomReservePx = 0;
   showColliders = false;
   private time = 0;
+  private contextLost = false;
+  private reducedMotion = false;
+  private readonly detachFns: (() => void)[] = [];
 
   constructor(
     container: HTMLElement,
     private readonly game: Game,
     private readonly cfg: TableConfig,
+    opts: RendererOptions = {},
   ) {
+    this.container = container;
     const sim = game.sim;
     const g = sim.geom;
     const mobile = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+    if (typeof matchMedia !== 'undefined') {
+      const mq = matchMedia('(prefers-reduced-motion: reduce)');
+      this.reducedMotion = mq.matches;
+      const onMotionChange = (e: MediaQueryListEvent) => {
+        this.reducedMotion = e.matches;
+      };
+      mq.addEventListener('change', onMotionChange);
+      this.detachFns.push(() => mq.removeEventListener('change', onMotionChange));
+    }
     this.renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     container.appendChild(this.renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      opts.onContextLost?.();
+    };
+    const onContextRestored = () => {
+      this.contextLost = false;
+      this.resize();
+      opts.onContextRestored?.();
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+    this.detachFns.push(() => {
+      this.renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      this.renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+    });
 
     this.scene.background = new THREE.Color(C.bg);
     const cam = cfg.camera;
@@ -252,6 +291,7 @@ export class TableRenderer {
       this.table.add(m);
       const edgeMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
       const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 35), edgeMat);
+      geo.dispose();
       e.renderOrder = 3;
       this.table.add(e);
       this.rampMats.push(mat);
@@ -336,12 +376,20 @@ export class TableRenderer {
     this.table.add(this.spinnerFlap);
 
     // 鋼珠：鉻面，反射程式產生的環境（只給球用）
+    const envScene = new RoomEnvironment();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.envRT = pmrem.fromScene(envScene, 0.04);
+    envScene.dispose();
     pmrem.dispose();
     this.ballGeo = new THREE.SphereGeometry(cfg.ball.radius, 32, 16);
     // 亮度壓在光暈門檻附近：只留一圈細亮邊，不要整顆變成白色光團（看不清球的位置）
-    this.ballMat = new THREE.MeshStandardMaterial({ color: 0xaab2c8, metalness: 1, roughness: 0.3, envMap: envTex, envMapIntensity: 0.5 });
+    this.ballMat = new THREE.MeshStandardMaterial({
+      color: 0xaab2c8,
+      metalness: 1,
+      roughness: 0.3,
+      envMap: this.envRT.texture,
+      envMapIntensity: 0.5,
+    });
 
     // 碰撞體除錯線
     this.debugLines = new THREE.LineSegments(
@@ -458,13 +506,18 @@ export class TableRenderer {
     else if (e.type === 'spinner') this.spinnerFlash = 0.3;
   }
 
+  get prefersReducedMotion(): boolean {
+    return this.reducedMotion;
+  }
+
   setBloom(on: boolean): void {
     this.bloomEnabled = on;
   }
 
   resize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    if (w <= 0 || h <= 0) return;
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloom.resolution.set(w / 2, h / 2);
@@ -538,8 +591,8 @@ export class TableRenderer {
 
   /** 桌面外框在螢幕上的像素範圍（測試用：手機直向要整張放得下） */
   tableScreenRect(): ScreenRect {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
     this.table.updateMatrixWorld(true);
     const r = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
     const v = new THREE.Vector3();
@@ -556,13 +609,15 @@ export class TableRenderer {
   }
 
   render(frameDt: number): void {
+    if (this.contextLost) return;
     const sim = this.game.sim;
     const rules = this.game.rules;
+    const reduce = this.reducedMotion;
     this.time += frameDt;
 
-    const alive = new Set<number>();
+    this.aliveIds.clear();
     for (const b of sim.balls) {
-      alive.add(b.id);
+      this.aliveIds.add(b.id);
       let m = this.balls.get(b.id);
       if (!m) {
         m = new THREE.Mesh(this.ballGeo, this.ballMat);
@@ -576,7 +631,7 @@ export class TableRenderer {
       m.quaternion.set(q.x, q.y, q.z, q.w);
     }
     for (const [id, m] of this.balls) {
-      if (!alive.has(id)) {
+      if (!this.aliveIds.has(id)) {
         this.table.remove(m);
         this.balls.delete(id);
       }
@@ -588,15 +643,15 @@ export class TableRenderer {
     }
     this.gate.visible = sim.phys.gateEnabled;
 
-    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
+    const pulse = reduce ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 4);
     this.bumperRings.forEach((mat, i) => {
       this.bumperFlash[i] = Math.max(0, this.bumperFlash[i] - frameDt);
-      mat.color.setHex(this.bumperFlash[i] > 0 ? C.bumperHit : C.bumperRing);
+      mat.color.setHex(!reduce && this.bumperFlash[i] > 0 ? C.bumperHit : C.bumperRing);
     });
     this.targetMats.forEach((mat, i) => {
       this.targetFlash[i] = Math.max(0, this.targetFlash[i] - frameDt);
       const lit = rules.lights[i];
-      if (this.targetFlash[i] > 0) {
+      if (!reduce && this.targetFlash[i] > 0) {
         mat.color.setHex(C.targetHit);
         mat.emissive.setHex(C.targetHit);
         mat.emissiveIntensity = 2;
@@ -613,7 +668,7 @@ export class TableRenderer {
     this.rampMats.forEach((mat, i) => {
       this.rampFlash[i] = Math.max(0, this.rampFlash[i] - frameDt);
       const f = this.rampFlash[i] / 0.6;
-      mat.emissiveIntensity = 0.12 + 0.9 * f;
+      mat.emissiveIntensity = 0.12 + (reduce ? 0.25 : 0.9) * f;
       this.rampEdges[i].opacity = 0.9;
       // 三燈全亮：右坡脈動（打右坡啟動雙球）；鎖球燈亮：左環形高架脈動（打左邊鎖球）
       if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
@@ -623,24 +678,25 @@ export class TableRenderer {
     // 轉輪：轉片角度跟著模擬的累計圈數；剛轉時發亮
     this.spinnerFlap.rotation.x = sim.spinnerTurns * Math.PI * 2;
     this.spinnerFlash = Math.max(0, this.spinnerFlash - frameDt);
-    this.spinnerMat.emissiveIntensity = 0.35 + Math.min(1.5, Math.abs(sim.spinnerRate) * 0.15) + this.spinnerFlash * 2;
+    this.spinnerMat.emissiveIntensity =
+      0.35 + Math.min(1.5, Math.abs(sim.spinnerRate) * 0.15) + this.spinnerFlash * (reduce ? 0.5 : 2);
 
     // 重力風暴：格線改成洋紅色脈動
     if (rules.wizardActive) {
       this.floorMat.emissive.setHex(C.wizard);
-      this.floorMat.emissiveIntensity = 0.5 + 0.6 * pulse;
+      this.floorMat.emissiveIntensity = reduce ? 0.7 : 0.5 + 0.6 * pulse;
     } else {
       this.floorMat.emissive.setHex(C.grid);
       this.floorMat.emissiveIntensity = 0.9;
     }
     this.drainFlash = Math.max(0, this.drainFlash - frameDt);
     // 平常很暗，只在落球時閃一下（drainFlash 0.5 秒內衰減）
-    this.drainGlow.opacity = 0.1 + this.drainFlash;
+    this.drainGlow.opacity = 0.1 + this.drainFlash * (reduce ? 0.25 : 1);
 
     // 搖檯：桌面群組依搖的方向短暫晃一下（純視覺，物理不動）
     const nd = this.cfg.nudge;
     const since = sim.time - sim.lastNudgeAt;
-    if (since >= 0 && since < nd.shakeSeconds) {
+    if (!reduce && since >= 0 && since < nd.shakeSeconds) {
       const k = Math.sin((since / nd.shakeSeconds) * Math.PI) * nd.shakeCm;
       const [dx, dz] = sim.lastNudgeDir;
       const len = Math.hypot(dx, dz) || 1;
@@ -651,7 +707,7 @@ export class TableRenderer {
     this.plunger.position.z = lane.stopperZ + 2 + sim.charge * this.cfg.plunger.pullbackVisual;
     (this.plunger.material as THREE.MeshStandardMaterial).emissiveIntensity = sim.charge * 1.5;
 
-    this.stars.rotation.y += frameDt * 0.004;
+    if (!reduce) this.stars.rotation.y += frameDt * 0.004;
 
     this.debugLines.visible = this.showColliders;
     if (this.showColliders) {
@@ -664,5 +720,34 @@ export class TableRenderer {
 
     if (this.bloomEnabled) this.composer.render(frameDt);
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    for (const fn of this.detachFns) fn();
+    this.detachFns.length = 0;
+    const disposedMaterials = new Set<THREE.Material>();
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+        disposedGeos.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+      for (const m of mats) {
+        if (disposedMaterials.has(m)) continue;
+        disposedMaterials.add(m);
+        const std = m as THREE.MeshStandardMaterial;
+        std.map?.dispose();
+        std.emissiveMap?.dispose();
+        m.dispose();
+      }
+    });
+    if (!disposedGeos.has(this.ballGeo)) this.ballGeo.dispose();
+    if (!disposedMaterials.has(this.ballMat)) this.ballMat.dispose();
+    this.envRT.dispose();
+    this.composer.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
   }
 }
