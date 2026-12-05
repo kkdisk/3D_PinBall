@@ -121,6 +121,7 @@ export class TableRenderer {
   readonly camera: THREE.PerspectiveCamera;
   readonly table = new THREE.Group();
   private readonly container: HTMLElement;
+  private readonly composerRT: THREE.WebGLRenderTarget;
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
   bloomEnabled = true;
@@ -297,6 +298,41 @@ export class TableRenderer {
     underTray.position.y = -1.25;
     this.table.add(underTray);
 
+    // 上方左右圓角外側金屬斜角飾板（填滿圓角與矩形外框間的空隙）
+    const o = wt / 2;
+    const x0 = -g.halfW - wt;
+    const x1 = g.halfW + wt;
+    const z0 = -g.halfL - wt;
+    const Rl = cfg.table.topLeftArcRadius + o;
+    const lcx = -g.halfW + cfg.table.topLeftArcRadius;
+    const lcz = -g.halfL + cfg.table.topLeftArcRadius;
+    const tlShape = new THREE.Shape();
+    tlShape.moveTo(x0, z0);
+    tlShape.lineTo(lcx, z0);
+    tlShape.lineTo(lcx, lcz - Rl);
+    tlShape.absarc(lcx, lcz, Rl, -Math.PI / 2, -Math.PI, true);
+    tlShape.lineTo(x0, lcz);
+    tlShape.closePath();
+
+    const Rr = cfg.table.topRightArcRadius + o;
+    const rcx = g.halfW - cfg.table.topRightArcRadius;
+    const rcz = -g.halfL + cfg.table.topRightArcRadius;
+    const trShape = new THREE.Shape();
+    trShape.moveTo(x1, z0);
+    trShape.lineTo(x1, rcz);
+    trShape.lineTo(rcx + Rr, rcz);
+    trShape.absarc(rcx, rcz, Rr, 0, -Math.PI / 2, true);
+    trShape.lineTo(rcx, z0);
+    trShape.closePath();
+
+    for (const sh of [tlShape, trShape]) {
+      const deck = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.5, bevelEnabled: false }), bezelMat);
+      deck.rotation.x = Math.PI / 2;
+      deck.position.y = cfg.table.outerWallHeight - 0.05;
+      deck.receiveShadow = true;
+      this.table.add(deck);
+    }
+
     // 桌面：程式化科幻航站檯面彩繪＋粗糙度微紋理
     const playfieldTex = this.buildPlayfieldTextures(W, L, g);
     this.floorMat = new THREE.MeshStandardMaterial({
@@ -306,8 +342,8 @@ export class TableRenderer {
       map: playfieldTex.map,
       emissiveMap: playfieldTex.emissiveMap,
       roughnessMap: playfieldTex.roughnessMap,
-      emissive: new THREE.Color(C.grid),
-      emissiveIntensity: 0.9,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.95,
     });
     const floor = new THREE.Mesh(new THREE.BoxGeometry(W, 1, L), this.floorMat);
     floor.position.y = -0.5;
@@ -315,14 +351,14 @@ export class TableRenderer {
     this.table.add(floor);
 
     // 地面動態指示箭頭：左鎖球高架、右雙球高架、上方技巧路線
-    const chevronGeo = this.makeChevronGeometry(1.35, 0.9);
+    const chevronGeo = this.makeChevronGeometry(2.3, 1.35);
     const leftEntry = [
-      [-10.0, 15.8, -0.35],
-      [-10.8, 13.4, -0.35],
-      [-11.6, 11.0, -0.35],
+      [-8.6, 16.4, 0.38],
+      [-9.5, 14.0, 0.38],
+      [-10.4, 11.6, 0.38],
     ] as const;
     for (const [ax, az, rot] of leftEntry) {
-      const mat = new THREE.MeshBasicMaterial({ color: C.rampLeft, transparent: true, opacity: 0.25 });
+      const mat = new THREE.MeshBasicMaterial({ color: C.rampLeft, transparent: true, opacity: 0.32 });
       const mesh = new THREE.Mesh(chevronGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.rotation.z = rot;
@@ -331,12 +367,12 @@ export class TableRenderer {
       this.leftArrowMats.push(mat);
     }
     const rightEntry = [
-      [4.8, 15.8, 0.35],
-      [5.6, 13.4, 0.35],
-      [6.4, 11.0, 0.35],
+      [3.4, 16.4, -0.38],
+      [4.3, 14.0, -0.38],
+      [5.2, 11.6, -0.38],
     ] as const;
     for (const [ax, az, rot] of rightEntry) {
-      const mat = new THREE.MeshBasicMaterial({ color: C.rampRight, transparent: true, opacity: 0.25 });
+      const mat = new THREE.MeshBasicMaterial({ color: C.rampRight, transparent: true, opacity: 0.32 });
       const mesh = new THREE.Mesh(chevronGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.rotation.z = rot;
@@ -344,10 +380,11 @@ export class TableRenderer {
       this.table.add(mesh);
       this.rightArrowMats.push(mat);
     }
-    this.skillArrowMat = new THREE.MeshBasicMaterial({ color: C.skill, transparent: true, opacity: 0.28 });
+    this.skillArrowMat = new THREE.MeshBasicMaterial({ color: C.skill, transparent: true, opacity: 0.35 });
     const skillArrow = new THREE.Mesh(chevronGeo, this.skillArrowMat);
     skillArrow.rotation.x = -Math.PI / 2;
     skillArrow.rotation.z = Math.PI;
+    skillArrow.scale.setScalar(0.85);
     skillArrow.position.set(cfg.skillShot.lane.centerX, 0.04, cfg.skillShot.lane.topZ - 2.2);
     this.table.add(skillArrow);
 
@@ -380,16 +417,25 @@ export class TableRenderer {
       list.push(w);
       wallBuckets.set(c, list);
     }
-    const unitTubeGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 8);
+    const unitTubeGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 8);
     unitTubeGeo.rotateZ(Math.PI / 2);
     const tubeDummy = new THREE.Object3D();
     for (const [c, list] of wallBuckets) {
       const im = new THREE.InstancedMesh(unitTubeGeo, tubeMatOf(c), list.length);
       list.forEach((w, idx) => {
-        const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
-        tubeDummy.position.set((w.a[0] + w.b[0]) / 2, w.height + 0.06, (w.a[1] + w.b[1]) / 2);
-        tubeDummy.rotation.set(0, segmentYaw(w.a, w.b), 0);
-        tubeDummy.scale.set(len + 0.12, 1, 1);
+        let ax = w.a[0];
+        let az = w.a[1];
+        let bx = w.b[0];
+        let bz = w.b[1];
+        if (w.id === 'wall-left' || w.id === 'wall-right') bz = g.halfL + o;
+        if (w.id === 'wall-bottom') {
+          ax = -g.halfW - o;
+          bx = g.halfW + o;
+        }
+        const len = Math.hypot(bx - ax, bz - az);
+        tubeDummy.position.set((ax + bx) / 2, w.height + 0.06, (az + bz) / 2);
+        tubeDummy.rotation.set(0, segmentYaw([ax, az], [bx, bz]), 0);
+        tubeDummy.scale.set(len + 0.06, 1, 1);
         tubeDummy.updateMatrix();
         im.setMatrixAt(idx, tubeDummy.matrix);
       });
@@ -707,10 +753,14 @@ export class TableRenderer {
     this.debugLines.visible = false;
     this.table.add(this.debugLines);
 
-    // 後製：Bloom 讓霓虹線發光
-    this.composer = new EffectComposer(this.renderer);
+    // 後製：開啟 MSAA 的離屏 RenderTarget 避免斜邊霓虹管鋸齒點化
+    this.composerRT = new THREE.WebGLRenderTarget(256, 256, {
+      type: THREE.HalfFloatType,
+      samples: mobile ? 0 : 4,
+    });
+    this.composer = new EffectComposer(this.renderer, this.composerRT);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.85, 0.45, 0.55);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.72, 0.4, 0.6);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -804,14 +854,14 @@ export class TableRenderer {
     }
     rCtx.globalAlpha = 1;
 
-    // 科技方格線
+    // 科技方格線（直接把深藍畫入 emissiveMap，避免 emissive 乘法濾掉其他區色）
     const step = 4 * px;
     bCtx.strokeStyle = '#c8d4ff';
-    bCtx.globalAlpha = 0.22;
+    bCtx.globalAlpha = 0.24;
     bCtx.lineWidth = 1.5;
-    eCtx.strokeStyle = '#6882ff';
-    eCtx.globalAlpha = 0.45;
-    eCtx.lineWidth = 1.5;
+    eCtx.strokeStyle = '#2048b8';
+    eCtx.globalAlpha = 0.62;
+    eCtx.lineWidth = 1.6;
     for (let x = 0; x <= cw; x += step) {
       bCtx.beginPath(); bCtx.moveTo(x, 0); bCtx.lineTo(x, ch); bCtx.stroke();
       eCtx.beginPath(); eCtx.moveTo(x, 0); eCtx.lineTo(x, ch); eCtx.stroke();
@@ -825,14 +875,14 @@ export class TableRenderer {
 
     // 中央「Gravity Station」反應爐同心軌道圖騰
     const [rcx, rcy] = toPx(g.centerX, 6);
-    for (const [radCm, alpha] of [
-      [11, 0.28],
-      [8.4, 0.42],
-      [5.5, 0.25],
+    for (const [radCm, col, alpha] of [
+      [11, '#3898ff', 0.42],
+      [8.4, '#22e6ff', 0.58],
+      [5.5, '#3898ff', 0.38],
     ] as const) {
-      eCtx.strokeStyle = '#9cb8ff';
+      eCtx.strokeStyle = col;
       eCtx.globalAlpha = alpha;
-      eCtx.lineWidth = 2;
+      eCtx.lineWidth = 2.2;
       eCtx.beginPath();
       eCtx.arc(rcx, rcy, radCm * px, 0, Math.PI * 2);
       eCtx.stroke();
@@ -843,8 +893,8 @@ export class TableRenderer {
       rCtx.stroke();
     }
     // 反應爐刻度線
-    eCtx.strokeStyle = '#8aa8ff';
-    eCtx.globalAlpha = 0.4;
+    eCtx.strokeStyle = '#22e6ff';
+    eCtx.globalAlpha = 0.5;
     eCtx.lineWidth = 2;
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
@@ -857,9 +907,9 @@ export class TableRenderer {
 
     // 彈跳柱三角核心能量環
     const [bcx, bcy] = toPx(-2.6, -32.3);
-    eCtx.strokeStyle = '#7098ff';
-    eCtx.globalAlpha = 0.5;
-    eCtx.lineWidth = 2;
+    eCtx.strokeStyle = '#4a8cff';
+    eCtx.globalAlpha = 0.6;
+    eCtx.lineWidth = 2.2;
     eCtx.beginPath();
     eCtx.arc(bcx, bcy, 6.2 * px, 0, Math.PI * 2);
     eCtx.stroke();
@@ -870,7 +920,7 @@ export class TableRenderer {
     const [spx0, spy] = toPx(sp.x0, sp.z);
     const [spx1] = toPx(sp.x1, sp.z);
     eCtx.strokeStyle = '#c8ff3d';
-    eCtx.globalAlpha = 0.65;
+    eCtx.globalAlpha = 0.72;
     eCtx.lineWidth = 3;
     eCtx.beginPath();
     eCtx.moveTo(spx0, spy);
@@ -882,7 +932,7 @@ export class TableRenderer {
     const sk = this.cfg.skillShot.lane;
     const [skx, sky] = toPx(sk.centerX, (sk.topZ + sk.bottomZ) / 2);
     eCtx.strokeStyle = '#5cff9d';
-    eCtx.globalAlpha = 0.42;
+    eCtx.globalAlpha = 0.55;
     eCtx.lineWidth = 2.5;
     eCtx.strokeRect(skx - (sk.gap / 2) * px, sky - 2.2 * px, sk.gap * px, 4.4 * px);
     eCtx.globalAlpha = 1;
@@ -895,8 +945,8 @@ export class TableRenderer {
     eCtx.beginPath();
     eCtx.rect(leftEdgeX, drainY, rightPlayX - leftEdgeX, 2.2 * px);
     eCtx.clip();
-    eCtx.strokeStyle = '#ff3060';
-    eCtx.globalAlpha = 0.38;
+    eCtx.strokeStyle = '#ff2a55';
+    eCtx.globalAlpha = 0.45;
     eCtx.lineWidth = 4;
     for (let sx = leftEdgeX - 40; sx < rightPlayX + 40; sx += 16) {
       eCtx.beginPath();
@@ -910,7 +960,7 @@ export class TableRenderer {
     const [laneX, laneTopY] = toPx(g.laneCenterX, this.cfg.launchLane.separatorTopZ);
     const [, laneBotY] = toPx(g.laneCenterX, this.cfg.launchLane.stopperZ - 2);
     eCtx.strokeStyle = '#9b5cff';
-    eCtx.globalAlpha = 0.45;
+    eCtx.globalAlpha = 0.55;
     eCtx.lineWidth = 2;
     for (let y = laneTopY; y <= laneBotY; y += 4 * px) {
       eCtx.beginPath();
@@ -1378,15 +1428,15 @@ export class TableRenderer {
     const lockActive = rules.lockLit && !rules.multiball;
     const mbActive = rules.allLit && !rules.multiball;
     for (let i = 0; i < this.leftArrowMats.length; i++) {
-      const wave = reduce ? 0.85 : 0.45 + 0.55 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
-      this.leftArrowMats[i].opacity = lockActive ? wave : 0.22;
+      const wave = reduce ? 0.9 : 0.5 + 0.5 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
+      this.leftArrowMats[i].opacity = lockActive ? wave : 0.32;
     }
     for (let i = 0; i < this.rightArrowMats.length; i++) {
-      const wave = reduce ? 0.85 : 0.45 + 0.55 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
-      this.rightArrowMats[i].opacity = mbActive ? wave : 0.22;
+      const wave = reduce ? 0.9 : 0.5 + 0.5 * Math.max(0, Math.sin(this.time * 8 - i * 1.3));
+      this.rightArrowMats[i].opacity = mbActive ? wave : 0.32;
     }
     const skillReady = sim.balls.some((b) => b.phase === 'ready' || b.skillArmed);
-    this.skillArrowMat.opacity = skillReady ? (reduce ? 0.85 : 0.45 + 0.45 * pulse) : 0.2;
+    this.skillArrowMat.opacity = skillReady ? (reduce ? 0.9 : 0.5 + 0.5 * pulse) : 0.25;
 
     // 轉輪：轉片角度跟著模擬的累計圈數；剛轉時發亮
     this.spinnerFlap.rotation.x = sim.spinnerTurns * Math.PI * 2;
@@ -1402,8 +1452,8 @@ export class TableRenderer {
       this.wizardLight.intensity = reduce ? 18 : 24 + 14 * pulse;
       this.nebulaMat.opacity = reduce ? 0.85 : 0.85 + 0.12 * pulse;
     } else {
-      this.floorMat.emissive.setHex(C.grid);
-      this.floorMat.emissiveIntensity = 0.9;
+      this.floorMat.emissive.setHex(0xffffff);
+      this.floorMat.emissiveIntensity = 0.95;
       this.outerTrimMat.color.setHex(C.outer);
       this.wizardLight.intensity = 0;
       this.nebulaMat.opacity = 0.78;
@@ -1475,6 +1525,7 @@ export class TableRenderer {
     if (!disposedGeos.has(this.ballGeo)) this.ballGeo.dispose();
     if (!disposedMaterials.has(this.ballMat)) this.ballMat.dispose();
     this.envRT.dispose();
+    this.composerRT.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

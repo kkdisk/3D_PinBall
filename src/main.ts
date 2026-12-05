@@ -51,6 +51,7 @@ async function main() {
   const hud = requireEl('hud');
   const scoreEl = requireEl('score');
   const calloutsEl = requireEl('callouts');
+  const readyHintEl = requireEl('ready-hint');
   const bannerEl = requireEl('banner');
   const chargeGaugeEl = requireEl('charge-gauge');
   const gaugeSweetEl = chargeGaugeEl.querySelector<HTMLElement>('.gauge-sweet')!;
@@ -506,8 +507,7 @@ async function main() {
     statusWarnSpan,
     statusComboSpan,
   ]);
-  const scoreHintEl = el('div', 'hint hidden');
-  scoreEl.replaceChildren(scorePtsEl, scoreRowEl, scoreStatusEl, scoreHintEl);
+  scoreEl.replaceChildren(scorePtsEl, scoreRowEl, scoreStatusEl);
 
   // #over 骨架
   const overTitleEl = el('div', 'title', ['GAME OVER']);
@@ -867,8 +867,8 @@ async function main() {
     }
 
     const ready = playing && !!sim.readyBall && sim.balls.length === 1;
-    scoreHintEl.classList.toggle('hidden', !ready);
-    scoreHintEl.textContent = ready ? (touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射') : '';
+    readyHintEl.classList.toggle('hidden', !ready);
+    readyHintEl.textContent = ready ? (touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射') : '';
 
     // 獨立浮動提示與橫幅
     if (r.popups.length === 0) {

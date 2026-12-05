@@ -81,10 +81,10 @@ body {
 /* ---- 分數列（毛玻璃） ---- */
 #score {
   position: fixed;
-  top: calc(10px + var(--safe-top));
+  top: calc(8px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 20px 10px;
+  padding: 6px 18px 8px;
   background: var(--glass);
   -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
   backdrop-filter: blur(var(--blur)) saturate(140%);
@@ -96,13 +96,13 @@ body {
     inset 0 1px 0 var(--glass-hi);
   pointer-events: none;
   text-align: center;
-  min-width: 320px;
+  min-width: 310px;
   z-index: 5;
 }
 #score .pts {
-  font-size: 34px;
+  font-size: 32px;
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.08;
   letter-spacing: 1px;
   font-variant-numeric: tabular-nums;
   color: #fff;
@@ -171,11 +171,24 @@ body {
   font-weight: 800;
   font-size: 12px;
 }
-.hint {
-  margin-top: 5px;
+#ready-hint {
+  position: fixed;
+  bottom: calc(16px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
+  border: 1px solid rgba(34, 230, 255, 0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   color: var(--cyan);
   font-size: 12px;
-  opacity: 0.92;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* ---- 狀態膠囊與進度條 ---- */
@@ -899,6 +912,10 @@ body.reduced-motion #toolbar button {
   }
   #callouts {
     top: calc(92px + var(--safe-top));
+  }
+  #ready-hint {
+    bottom: calc(82px + var(--safe-bottom));
+    font-size: 11px;
   }
   #toolbar {
     top: calc(6px + var(--safe-top));
