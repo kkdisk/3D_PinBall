@@ -33,6 +33,7 @@ type Ctx = AudioContext;
 
 export class Sfx {
   muted: boolean;
+  private volumeLevel = 1;
   private ctx: Ctx | null = null;
   private master: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
@@ -41,8 +42,18 @@ export class Sfx {
   /** 實際送出的音效次數（測試用；靜音或節流時不算） */
   readonly played: Record<string, number> = {};
 
-  constructor(muted = false) {
+  constructor(muted = false, volume = 1) {
     this.muted = muted;
+    this.volumeLevel = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+  }
+
+  get volume(): number {
+    return this.volumeLevel;
+  }
+
+  setVolume(v: number): void {
+    this.volumeLevel = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+    if (this.master) this.master.gain.value = 0.35 * this.volumeLevel;
   }
 
   get state(): string {
@@ -59,7 +70,7 @@ export class Sfx {
     if (!this.ctx) {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.35;
+      this.master.gain.value = 0.35 * this.volumeLevel;
       if (typeof this.ctx.createDynamicsCompressor === 'function') {
         const comp = this.ctx.createDynamicsCompressor();
         comp.threshold.value = -12;

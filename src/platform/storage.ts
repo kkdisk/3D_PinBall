@@ -11,10 +11,13 @@ const KEY = 'gravity-station.v1';
 interface Saved {
   best: number;
   muted: boolean;
+  volume: number;
+  bloom: boolean | null;
+  reducedMotion: boolean | null;
 }
 
 export class LocalPrefs {
-  private data: Saved = { best: 0, muted: false };
+  private data: Saved = { best: 0, muted: false, volume: 1, bloom: null, reducedMotion: null };
   /** 最近一次寫入是否成功（HUD／測試用） */
   persisted = false;
 
@@ -26,6 +29,10 @@ export class LocalPrefs {
         const best = Number(v.best);
         this.data.best = Number.isFinite(best) && best > 0 ? Math.floor(best) : 0;
         this.data.muted = v.muted === true;
+        const vol = Number(v.volume);
+        this.data.volume = Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
+        this.data.bloom = typeof v.bloom === 'boolean' ? v.bloom : null;
+        this.data.reducedMotion = typeof v.reducedMotion === 'boolean' ? v.reducedMotion : null;
         this.persisted = true;
       }
     } catch {
@@ -41,6 +48,18 @@ export class LocalPrefs {
     return this.data.muted;
   }
 
+  get volume(): number {
+    return this.data.volume;
+  }
+
+  get bloom(): boolean | null {
+    return this.data.bloom;
+  }
+
+  get reducedMotion(): boolean | null {
+    return this.data.reducedMotion;
+  }
+
   /** 只在比較高時寫入；回傳是否更新 */
   offerBest(score: number): boolean {
     if (!(score > this.data.best)) return false;
@@ -51,6 +70,21 @@ export class LocalPrefs {
 
   setMuted(m: boolean): void {
     this.data.muted = m;
+    this.write();
+  }
+
+  setVolume(v: number): void {
+    this.data.volume = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+    this.write();
+  }
+
+  setBloom(b: boolean | null): void {
+    this.data.bloom = b;
+    this.write();
+  }
+
+  setReducedMotion(r: boolean | null): void {
+    this.data.reducedMotion = r;
     this.write();
   }
 

@@ -8,6 +8,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Game } from '../src/game/game';
 import { Sfx } from '../src/platform/audio';
+import { LocalPrefs, type KeyValueStore } from '../src/platform/storage';
 import { initRapier, PhysicsWorld } from '../src/sim/physics';
 import { tableConfig, type MissionKind } from '../src/tableConfig';
 
@@ -79,5 +80,49 @@ describe('Modern Web 回歸測試', () => {
     for (const m of tableConfig.rules.missions.list) {
       expect(valid.has(m.kind)).toBe(true);
     }
+  });
+
+  it('LocalPrefs 支援 volume / bloom / reducedMotion 持久化與容錯預設值', () => {
+    const map = new Map<string, string>();
+    const store: KeyValueStore = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+    };
+    const p1 = new LocalPrefs(store);
+    expect(p1.volume).toBe(1);
+    expect(p1.bloom).toBeNull();
+    expect(p1.reducedMotion).toBeNull();
+    p1.setVolume(1.8);
+    expect(p1.volume).toBe(1);
+    p1.setVolume(0.45);
+    p1.setBloom(false);
+    p1.setReducedMotion(true);
+
+    const p2 = new LocalPrefs(store);
+    expect(p2.volume).toBe(0.45);
+    expect(p2.bloom).toBe(false);
+    expect(p2.reducedMotion).toBe(true);
+
+    // 舊格式 / 毀損欄位退回安全預設值
+    map.set('gravity-station.v1', JSON.stringify({ best: 100, muted: true, volume: 'bad', bloom: 123 }));
+    const p3 = new LocalPrefs(store);
+    expect(p3.best).toBe(100);
+    expect(p3.muted).toBe(true);
+    expect(p3.volume).toBe(1);
+    expect(p3.bloom).toBeNull();
+    expect(p3.reducedMotion).toBeNull();
+  });
+
+  it('Sfx.setVolume 會將音量限制在 0..1 區間', () => {
+    const sfx = new Sfx(false, 2.5);
+    expect(sfx.volume).toBe(1);
+    sfx.setVolume(-0.2);
+    expect(sfx.volume).toBe(0);
+    sfx.setVolume(0.6);
+    expect(sfx.volume).toBe(0.6);
+    sfx.setVolume(Number.NaN);
+    expect(sfx.volume).toBe(1);
   });
 });

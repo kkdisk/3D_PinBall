@@ -99,6 +99,7 @@ export class TableRenderer {
   private time = 0;
   private contextLost = false;
   private reducedMotion = false;
+  private reducedMotionOverride: boolean | null = null;
   private readonly detachFns: (() => void)[] = [];
 
   constructor(
@@ -507,7 +508,11 @@ export class TableRenderer {
   }
 
   get prefersReducedMotion(): boolean {
-    return this.reducedMotion;
+    return this.reducedMotionOverride ?? this.reducedMotion;
+  }
+
+  setReducedMotionOverride(v: boolean | null): void {
+    this.reducedMotionOverride = v;
   }
 
   setBloom(on: boolean): void {
@@ -612,7 +617,7 @@ export class TableRenderer {
     if (this.contextLost) return;
     const sim = this.game.sim;
     const rules = this.game.rules;
-    const reduce = this.reducedMotion;
+    const reduce = this.prefersReducedMotion;
     this.time += frameDt;
 
     this.aliveIds.clear();

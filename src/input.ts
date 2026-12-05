@@ -27,7 +27,8 @@ export type DevAction =
   | 'nudgeRight'
   | 'batch'
   | 'colliders'
-  | 'help';
+  | 'help'
+  | 'pause';
 
 const GAME_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Space', 'ArrowUp', 'ArrowDown']);
 const LEFT_KEYS = new Set(['ArrowLeft', 'ShiftLeft', 'KeyZ']);
@@ -58,6 +59,8 @@ const ACTION_KEYS: Record<string, DevAction> = {
   KeyB: 'batch',
   KeyC: 'colliders',
   KeyH: 'help',
+  KeyP: 'pause',
+  Escape: 'pause',
 };
 
 /** 最小事件介面：瀏覽器的 window，或測試裡的 EventTarget */

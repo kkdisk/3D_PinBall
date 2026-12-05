@@ -18,15 +18,37 @@
     </div>
     <!-- 觸控層：左半邊＝左擋板、右半邊＝右擋板（手機才顯示提示） -->
     <div id="touch" class="hidden">
+      <div class="touch-edge left" aria-hidden="true"></div>
+      <div class="touch-edge right" aria-hidden="true"></div>
       <div class="zone left" aria-hidden="true"><span>左擋板</span></div>
       <div class="zone right" aria-hidden="true"><span>右擋板</span></div>
       <button id="touch-nudge" type="button" aria-label="搖檯">搖</button>
-      <button id="touch-launch" type="button" aria-label="發球，按住蓄力">發球<small>按住蓄力</small></button>
+      <button id="touch-launch" type="button" aria-label="發球，按住蓄力">
+        <svg class="launch-ring" viewBox="0 0 72 72" aria-hidden="true">
+          <circle class="ring-bg" cx="36" cy="36" r="33" />
+          <circle class="ring-fill" cx="36" cy="36" r="33" />
+        </svg>
+        <span class="launch-label">發球<small>按住蓄力</small></span>
+      </button>
     </div>
     <div id="score" role="region" aria-label="計分板"></div>
-    <button id="mute" type="button" title="靜音（M）" aria-label="靜音">♪</button>
-    <div id="help"></div>
+    <div id="callouts" aria-live="off"></div>
+    <div id="banner" class="hidden" role="status" aria-live="polite"></div>
+    <div id="charge-gauge" class="hidden" aria-hidden="true">
+      <div class="gauge-track">
+        <div class="gauge-sweet"></div>
+        <div class="gauge-fill"></div>
+      </div>
+      <span class="gauge-tag">蓄力</span>
+    </div>
+    <nav id="toolbar" aria-label="遊戲控制">
+      <button id="btn-help" type="button" title="操作說明（H）" aria-label="操作說明" aria-expanded="false">?</button>
+      <button id="btn-pause" type="button" title="暫停與設定（P / Esc）" aria-label="暫停與設定" aria-expanded="false">⏸</button>
+      <button id="mute" type="button" title="靜音（M）" aria-label="靜音">♪</button>
+    </nav>
+    <div id="help" class="hidden"></div>
     <div id="hud" class="hidden" role="status"></div>
+    <div id="pause" class="hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title"></div>
     <div id="over" class="hidden" role="dialog" aria-modal="true" aria-labelledby="over-title"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
