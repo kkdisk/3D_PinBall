@@ -101,6 +101,8 @@ export class Sfx {
   }
 
   dispose(): void {
+    this.master?.disconnect();
+    this.compressor?.disconnect();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
     }
