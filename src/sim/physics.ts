@@ -52,7 +52,6 @@ export class PhysicsWorld {
   readonly flipperColliders: RAPIER.Collider[] = [];
   readonly gateCollider: RAPIER.Collider;
   readonly info = new Map<number, ColliderInfo>();
-  private readonly eventQueue: RAPIER.EventQueue;
   private readonly fixed: RAPIER.RigidBody;
 
   constructor(cfg: TableConfig = tableConfig) {
@@ -70,7 +69,6 @@ export class PhysicsWorld {
     this.world.numSolverIterations = cfg.physics.solverIterations;
     this.world.integrationParameters.normalizedPredictionDistance =
       cfg.physics.predictionDistance / cfg.units.unitsPerMeter;
-    this.eventQueue = new RAPIER.EventQueue(true);
 
     const fixed = (this.fixed = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()));
     const wm = cfg.wallMaterial;
@@ -231,8 +229,7 @@ export class PhysicsWorld {
       RAPIER.ColliderDesc.ball(bc.radius)
         .setDensity(bc.density)
         .setFriction(bc.friction)
-        .setRestitution(bc.restitution)
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
+        .setRestitution(bc.restitution),
       body,
     );
     this.info.set(collider.handle, { kind: 'ball', id: `ball-${id}`, index: id, layer: 'both' });
@@ -256,18 +253,9 @@ export class PhysicsWorld {
     return this.gateCollider.isEnabled();
   }
 
-  /** 推進一步；回傳本步「開始接觸」的 [球 collider handle, 另一個 collider handle] */
-  step(): [number, number][] {
-    this.world.step(this.eventQueue);
-    const started: [number, number][] = [];
-    this.eventQueue.drainCollisionEvents((h1, h2, isStart) => {
-      if (!isStart) return;
-      const a = this.info.get(h1);
-      const b = this.info.get(h2);
-      if (a?.kind === 'ball') started.push([h1, h2]);
-      if (b?.kind === 'ball') started.push([h2, h1]);
-    });
-    return started;
+  /** 推進一步物理世界（接觸判定改由 fillTouching() 直接讀取 contactPairs） */
+  step(): void {
+    this.world.step();
   }
 
   /**
@@ -343,7 +331,6 @@ export class PhysicsWorld {
   }
 
   free(): void {
-    this.eventQueue.free();
     this.world.free();
   }
 }

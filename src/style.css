@@ -339,25 +339,6 @@ body {
   font-weight: 800;
   letter-spacing: 2px;
   text-shadow: 0 0 12px var(--cyan);
-  animation: banner-pop 1.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-@keyframes banner-pop {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, 12px) scale(0.88);
-  }
-  15% {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1.03);
-  }
-  82% {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -10px) scale(0.97);
-  }
 }
 
 /* ---- 桌機垂直蓄力計 ---- */
@@ -678,6 +659,8 @@ kbd {
 #pause .card,
 #over .card {
   width: min(380px, 100%);
+  max-height: 88dvh;
+  overflow-y: auto;
   background: var(--glass-strong);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
@@ -745,6 +728,30 @@ kbd {
   border-color: rgba(34, 230, 255, 0.7);
   background: rgba(34, 230, 255, 0.18);
   color: #fff;
+}
+.rules-guide {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(130, 210, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+  font-size: 12px;
+  color: #c8d4ff;
+}
+.rules-guide summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--cyan);
+  list-style-position: inside;
+}
+.rules-guide ul {
+  margin: 8px 0 2px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  line-height: 1.45;
 }
 .modal-actions {
   display: flex;

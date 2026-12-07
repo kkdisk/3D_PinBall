@@ -7,9 +7,13 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Game } from '../src/game/game';
+import { GameRules, type RulesHost } from '../src/game/rules';
+import { InputState } from '../src/input';
 import { Sfx } from '../src/platform/audio';
 import { LocalPrefs, type KeyValueStore } from '../src/platform/storage';
+import { FixedStepper } from '../src/sim/fixedStep';
 import { initRapier, PhysicsWorld } from '../src/sim/physics';
+import { Simulation } from '../src/sim/simulation';
 import { tableConfig, type MissionKind } from '../src/tableConfig';
 
 const games: Game[] = [];
@@ -115,7 +119,7 @@ describe('Modern Web 回歸測試', () => {
     expect(p3.reducedMotion).toBeNull();
   });
 
-  it('Sfx.setVolume 會將音量限制在 0..1 區間', () => {
+  it('Sfx.setVolume 會將音量限制在 0..1 區間，且立體聲 pan 在無環境下安全執行', () => {
     const sfx = new Sfx(false, 2.5);
     expect(sfx.volume).toBe(1);
     sfx.setVolume(-0.2);
@@ -124,5 +128,151 @@ describe('Modern Web 回歸測試', () => {
     expect(sfx.volume).toBe(0.6);
     sfx.setVolume(Number.NaN);
     expect(sfx.volume).toBe(1);
+    expect(() => {
+      sfx.play('ramp', 1, -0.5);
+      sfx.play('launch', 0.8, 0.65);
+    }).not.toThrow();
+  });
+
+  it('InputState 在 suspended 與互動元件目標時不攔截遊戲鍵，但 Escape 仍觸發暫停', () => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    const input = new InputState(win, doc);
+    const makeKey = (code: string, target?: EventTarget) => {
+      const e = Object.assign(new Event('keydown', { cancelable: true }), {
+        code,
+        repeat: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      });
+      if (target) Object.defineProperty(e, 'target', { value: target });
+      return e;
+    };
+
+    input.suspended = true;
+    const spaceInPause = makeKey('Space');
+    win.dispatchEvent(spaceInPause);
+    expect(spaceInPause.defaultPrevented).toBe(false);
+    expect(input.controls().launch).toBe(false);
+
+    const escInPause = makeKey('Escape');
+    win.dispatchEvent(escInPause);
+    expect(input.consumeActions()).toEqual(['pause']);
+
+    input.suspended = false;
+    const rangeTarget = Object.assign(new EventTarget(), { tagName: 'INPUT' });
+    const arrowOnInput = makeKey('ArrowLeft', rangeTarget);
+    win.dispatchEvent(arrowOnInput);
+    expect(arrowOnInput.defaultPrevented).toBe(false);
+    expect(input.controls().left).toBe(false);
+
+    const btnTarget = Object.assign(new EventTarget(), { tagName: 'BUTTON' });
+    const spaceOnBtn = makeKey('Space', btnTarget);
+    win.dispatchEvent(spaceOnBtn);
+    expect(spaceOnBtn.defaultPrevented).toBe(false);
+    expect(input.controls().launch).toBe(false);
+  });
+
+  it('FixedStepper.alpha 回傳 0..1 的步長內插比例', () => {
+    const dt = 1 / 120;
+    const stepper = new FixedStepper(dt, 8, 0.1);
+    expect(stepper.alpha).toBe(0);
+    const steps = stepper.advance(dt * 1.5);
+    expect(steps).toBe(1);
+    expect(stepper.alpha).toBeCloseTo(0.5, 6);
+  });
+
+  it('Simulation.renderPrevPos 保留物理步進前位置，且 monitorEnabled = false 可安全停用監測', () => {
+    const sim = new Simulation(tableConfig);
+    try {
+      sim.monitorEnabled = false;
+      const b = sim.placeInPlay({ x: 0, y: tableConfig.ball.radius, z: 0 }, { x: 0, y: 0, z: -120 });
+      sim.step();
+      const cur = b.body.translation();
+      expect(cur.z).toBeLessThan(0);
+      expect(b.renderPrevPos.z).toBeCloseTo(0, 5);
+      expect(b.renderPrevPos.z).toBeGreaterThan(cur.z);
+    } finally {
+      sim.phys.free();
+    }
+  });
+
+  it('GameRules.takeEvents() 正確發出規則事件並於 reset() 清空', () => {
+    const rules = new GameRules(tableConfig);
+    const hostState = { onTable: 1, inPlay: 1 };
+    const host: RulesHost = {
+      ballsOnTable: () => hostState.onTable,
+      ballsInPlay: () => hostState.inPlay,
+      scheduleServe: () => {},
+      releaseExtraBall: () => {
+        hostState.onTable++;
+        hostState.inPlay++;
+      },
+      lockBall: () => {},
+    };
+
+    // 1. 轉輪點亮鎖球燈 → 鎖球 1/2 → 再次點亮 → 鎖滿啟動三球
+    rules.handle({ type: 'spinner', ball: 1, spins: tableConfig.rules.lock.spinsToLight, dir: -1 }, host);
+    rules.handle({ type: 'ramp', ball: 1, ramp: 'left' }, host);
+    rules.handle({ type: 'spinner', ball: 1, spins: tableConfig.rules.lock.spinsToLight, dir: -1 }, host);
+    rules.handle({ type: 'ramp', ball: 1, ramp: 'left' }, host);
+    // 2. 右直坡連擊 + 雙球（先假設非多球時全亮）
+    rules.multiball = false;
+    rules.lights = rules.lights.map(() => true);
+    rules.handle({ type: 'ramp', ball: 1, ramp: 'right' }, host);
+    const ev1 = rules.takeEvents();
+    expect(ev1.map((e) => e.type)).toEqual(
+      expect.arrayContaining(['lockLit', 'lock', 'multiball', 'combo', 'mission']),
+    );
+    expect(ev1.some((e) => e.type === 'multiball' && e.balls === 3)).toBe(true);
+    expect(ev1.some((e) => e.type === 'multiball' && e.balls === 2)).toBe(true);
+
+    // 3. 加球與重力風暴
+    for (let i = 0; i < tableConfig.rules.missions.list.length; i++) {
+      rules.missionIndex = i;
+      const m = tableConfig.rules.missions.list[i];
+      if (m.kind === 'ramps') {
+        rules.handle({ type: 'ramp', ball: 1, ramp: 'left' }, host);
+        rules.handle({ type: 'ramp', ball: 1, ramp: 'right' }, host);
+      } else if (m.kind === 'combo') {
+        for (let c = 0; c < m.n; c++) rules.handle({ type: 'ramp', ball: 1, ramp: 'left' }, host);
+      } else if (m.kind === 'spin') {
+        rules.handle({ type: 'spinner', ball: 1, spins: m.n, dir: -1 }, host);
+      } else if (m.kind === 'target') {
+        for (let k = 0; k < m.n; k++) rules.handle({ type: 'target', ball: 1, index: 0, impact: 80 }, host);
+      } else if (m.kind === 'bumper') {
+        for (let k = 0; k < m.n; k++) rules.handle({ type: 'bumper', ball: 1, index: 0 }, host);
+      } else if (m.kind === 'ramp:left') {
+        for (let k = 0; k < m.n; k++) rules.handle({ type: 'ramp', ball: 1, ramp: 'left' }, host);
+      } else if (m.kind === 'ramp:right') {
+        for (let k = 0; k < m.n; k++) rules.handle({ type: 'ramp', ball: 1, ramp: 'right' }, host);
+      }
+    }
+    const ev2 = rules.takeEvents();
+    expect(ev2.some((e) => e.type === 'extraBall')).toBe(true);
+    expect(ev2.some((e) => e.type === 'wizardStart')).toBe(true);
+
+    // 4. 球保護、傾斜警告、傾斜、落球與結束
+    rules.handle({ type: 'enterPlay', ball: 1 }, host);
+    hostState.onTable = 0;
+    hostState.inPlay = 0;
+    rules.handle({ type: 'drain', ball: 1, escaped: false }, host);
+    rules.onNudge();
+    rules.onNudge();
+    rules.onNudge();
+    rules.onNudge();
+    const ev3 = rules.takeEvents();
+    expect(ev3.map((e) => e.type)).toEqual(expect.arrayContaining(['ballSave', 'tiltWarn', 'tilt']));
+
+    // 強制進最後一球落球 → gameOver
+    rules.ball = rules.totalBalls;
+    rules.handle({ type: 'drain', ball: 1, escaped: false }, host);
+    expect(rules.takeEvents().some((e) => e.type === 'gameOver')).toBe(true);
+
+    // reset() 應清空殘留事件
+    rules.onNudge();
+    rules.reset();
+    expect(rules.takeEvents()).toEqual([]);
   });
 });

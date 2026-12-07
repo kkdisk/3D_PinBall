@@ -124,7 +124,7 @@ export class Sfx {
     this.lastAt.clear();
   }
 
-  play(name: SoundName, intensity = 1): void {
+  play(name: SoundName, intensity = 1, pan = 0): void {
     if (this.muted) return;
     const ctx = this.ctx;
     if (!ctx || !this.master || ctx.state !== 'running') return;
@@ -135,35 +135,36 @@ export class Sfx {
     this.lastAt.set(name, now);
     this.played[name] = (this.played[name] ?? 0) + 1;
     const k = Math.min(1.5, Math.max(0.3, intensity));
+    const p = Number.isFinite(pan) ? Math.max(-1, Math.min(1, pan)) : 0;
     switch (name) {
       case 'flipper':
-        this.tone('square', 150, 70, 0.05, 0.25);
-        this.burst(0.025, 2500, 0.18);
+        this.tone('square', 150, 70, 0.05, 0.25, 0, p);
+        this.burst(0.025, 2500, 0.18, p);
         break;
       case 'bumper':
-        this.tone('sine', 680, 260, 0.12, 0.5 * k);
-        this.tone('triangle', 1360, 900, 0.06, 0.15 * k);
-        this.burst(0.04, 4000, 0.2 * k);
+        this.tone('sine', 680, 260, 0.12, 0.5 * k, 0, p);
+        this.tone('triangle', 1360, 900, 0.06, 0.15 * k, 0, p);
+        this.burst(0.04, 4000, 0.2 * k, p);
         break;
       case 'target':
-        this.tone('triangle', 1175, 1175, 0.25, 0.35);
-        this.tone('sine', 1760, 1760, 0.3, 0.2, 0.03);
+        this.tone('triangle', 1175, 1175, 0.25, 0.35, 0, p);
+        this.tone('sine', 1760, 1760, 0.3, 0.2, 0.03, p);
         break;
       case 'rampEnter':
-        this.sweep(0.35, 400, 2400, 0.12);
+        this.sweep(0.35, 400, 2400, 0.12, p);
         break;
       case 'ramp':
-        this.arp([523, 659, 784, 1047], 0.07, 'triangle', 0.3);
+        this.arp([523, 659, 784, 1047], 0.07, 'triangle', 0.3, p);
         break;
       case 'skill':
-        this.arp([784, 988, 1175, 1568], 0.06, 'square', 0.18);
+        this.arp([784, 988, 1175, 1568], 0.06, 'square', 0.18, p);
         break;
       case 'multiball':
         this.arp([392, 523, 659, 784, 1047, 1319], 0.09, 'sawtooth', 0.16);
         this.arp([196, 262, 330, 392], 0.13, 'triangle', 0.25);
         break;
       case 'launch':
-        this.sweep(0.25 + 0.2 * k, 300, 1800 * k, 0.2);
+        this.sweep(0.25 + 0.2 * k, 300, 1800 * k, 0.2, p);
         break;
       case 'drain':
         this.tone('sawtooth', 330, 80, 0.45, 0.2);
@@ -199,7 +200,7 @@ export class Sfx {
         break;
       case 'spinner':
         // k＝圈數比例：轉越多越亮
-        this.tone('square', 900 + 500 * k, 1400 + 600 * k, 0.04, 0.12);
+        this.tone('square', 900 + 500 * k, 1400 + 600 * k, 0.04, 0.12, 0, p);
         break;
       case 'lock':
         this.arp([330, 494, 659, 988], 0.07, 'square', 0.18);
@@ -222,13 +223,25 @@ export class Sfx {
     }
   }
 
+  private connectOut(node: AudioNode, pan: number): StereoPannerNode | null {
+    const ctx = this.ctx!;
+    if (Math.abs(pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      node.connect(panner).connect(this.master!);
+      return panner;
+    }
+    node.connect(this.master!);
+    return null;
+  }
+
   private env(g: GainNode, t0: number, dur: number, vol: number): void {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   }
 
-  private tone(type: OscillatorType, f0: number, f1: number, dur: number, vol: number, delay = 0): void {
+  private tone(type: OscillatorType, f0: number, f1: number, dur: number, vol: number, delay = 0, pan = 0): void {
     const ctx = this.ctx!;
     const t0 = ctx.currentTime + delay;
     const o = ctx.createOscillator();
@@ -237,16 +250,18 @@ export class Sfx {
     o.frequency.setValueAtTime(f0, t0);
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
     this.env(g, t0, dur, vol);
-    o.connect(g).connect(this.master!);
+    o.connect(g);
+    const panner = this.connectOut(g, pan);
     o.onended = () => {
       o.disconnect();
       g.disconnect();
+      panner?.disconnect();
     };
     o.start(t0);
     o.stop(t0 + dur + 0.02);
   }
 
-  private burst(dur: number, cutoff: number, vol: number): void {
+  private burst(dur: number, cutoff: number, vol: number, pan = 0): void {
     const ctx = this.ctx!;
     const t0 = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -256,17 +271,19 @@ export class Sfx {
     f.frequency.value = cutoff;
     const g = ctx.createGain();
     this.env(g, t0, dur, vol);
-    src.connect(f).connect(g).connect(this.master!);
+    src.connect(f).connect(g);
+    const panner = this.connectOut(g, pan);
     src.onended = () => {
       src.disconnect();
       f.disconnect();
       g.disconnect();
+      panner?.disconnect();
     };
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }
 
-  private sweep(dur: number, f0: number, f1: number, vol: number): void {
+  private sweep(dur: number, f0: number, f1: number, vol: number, pan = 0): void {
     const ctx = this.ctx!;
     const t0 = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -279,17 +296,19 @@ export class Sfx {
     f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + dur);
     const g = ctx.createGain();
     this.env(g, t0, dur, vol);
-    src.connect(f).connect(g).connect(this.master!);
+    src.connect(f).connect(g);
+    const panner = this.connectOut(g, pan);
     src.onended = () => {
       src.disconnect();
       f.disconnect();
       g.disconnect();
+      panner?.disconnect();
     };
     src.start(t0);
     src.stop(t0 + dur + 0.02);
   }
 
-  private arp(freqs: number[], step: number, type: OscillatorType, vol: number): void {
-    freqs.forEach((f, i) => this.tone(type, f, f, step * 1.8, vol, i * step));
+  private arp(freqs: number[], step: number, type: OscillatorType, vol: number, pan = 0): void {
+    freqs.forEach((f, i) => this.tone(type, f, f, step * 1.8, vol, i * step, pan));
   }
 }

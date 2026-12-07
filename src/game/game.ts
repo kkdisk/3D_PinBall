@@ -4,7 +4,9 @@
  */
 import { tableConfig, type TableConfig } from '../tableConfig';
 import { Simulation, type Controls, type GameEvent } from '../sim/simulation';
-import { GameRules, type RulesHost } from './rules';
+import { GameRules, type RuleEvent, type RulesHost } from './rules';
+
+export type { RuleEvent };
 
 const IDLE: Controls = { left: false, right: false, launch: false };
 
@@ -27,6 +29,10 @@ export class Game implements RulesHost {
 
   get cfg(): TableConfig {
     return this.sim.cfg;
+  }
+
+  takeRuleEvents(): RuleEvent[] {
+    return this.rules.takeEvents();
   }
 
   // ---- RulesHost ----

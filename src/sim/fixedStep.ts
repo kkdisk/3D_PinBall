@@ -15,6 +15,11 @@ export class FixedStepper {
     readonly maxFrameDelta: number,
   ) {}
 
+  /** 目前累積進度占固定步長的比例 (0..1)，供渲染層做平滑內插 */
+  get alpha(): number {
+    return this.dt > 0 ? Math.min(1, Math.max(0, this.acc / this.dt)) : 1;
+  }
+
   /** 傳入本幀經過秒數，回傳本幀要跑的固定步數 */
   advance(frameDelta: number): number {
     let delta = frameDelta;

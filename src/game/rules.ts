@@ -28,6 +28,22 @@ export interface ScorePopup {
   t: number;
 }
 
+/** 規則層產生的強型別事件（供音效、橫幅等表現層直接訂閱） */
+export type RuleEvent =
+  | { type: 'multiball'; balls: 2 | 3; banner: string }
+  | { type: 'lockLit'; banner: string }
+  | { type: 'lock'; locked: number; needed: number }
+  | { type: 'combo'; combo: number }
+  | { type: 'mission'; label: string; banner: string }
+  | { type: 'extraBall'; banner: string }
+  | { type: 'ballSave' }
+  | { type: 'tiltWarn'; warnings: number }
+  | { type: 'tilt'; banner: string }
+  | { type: 'wizardStart'; banner: string }
+  | { type: 'wizardEnd'; bonus: number }
+  | { type: 'ballLost' }
+  | { type: 'gameOver' };
+
 export interface RulesStats {
   ballsLost: number;
   multiballStarts: number;
@@ -113,6 +129,7 @@ export class GameRules {
   wizardScore = 0;
   /** 最近一次球輪結算（HUD 顯示用） */
   lastBonus: { base: number; x: number; total: number; t: number; tilted: boolean } | null = null;
+  private ruleEvents: RuleEvent[] = [];
 
   constructor(cfg: TableConfig = tableConfig) {
     this.cfg = cfg;
@@ -220,8 +237,20 @@ export class GameRules {
     this.multiballBalls = 0;
     this.wizardUntil = -1;
     this.wizardScore = 0;
+    this.ruleEvents = [];
     this.startMission();
     this.resetRound();
+  }
+
+  /** 取出並清空目前累積的規則事件 */
+  takeEvents(): RuleEvent[] {
+    const out = this.ruleEvents;
+    this.ruleEvents = [];
+    return out;
+  }
+
+  private emitRule(e: RuleEvent): void {
+    this.ruleEvents.push(e);
   }
 
   /** 每個球輪開始時清掉的狀態 */
@@ -318,6 +347,7 @@ export class GameRules {
             if (this.spinsTowardLock >= this.cfg.rules.lock.spinsToLight) {
               this.lockLit = true;
               this.popup('鎖球燈亮：打左環形高架');
+              this.emitRule({ type: 'lockLit', banner: '鎖球燈亮：打左環形高架' });
             }
           }
         }
@@ -337,6 +367,7 @@ export class GameRules {
           this.lights = this.lights.map(() => false);
           this.stats.multiballStarts++;
           this.popup('雙球！');
+          this.emitRule({ type: 'multiball', balls: 2, banner: '雙球！' });
           host.releaseExtraBall();
         }
         if (e.ramp === 'left' && this.lockLit && !this.multiball && live) this.lockBall(e.ball, host);
@@ -364,8 +395,10 @@ export class GameRules {
       this.multiballBalls = 3;
       this.stats.multiball3Starts++;
       this.popup('三球！');
+      this.emitRule({ type: 'multiball', balls: 3, banner: '三球！' });
       for (let i = 0; i < L.locksForMultiball; i++) host.releaseExtraBall();
     } else {
+      this.emitRule({ type: 'lock', locked: this.locked, needed: L.locksForMultiball });
       host.lockBall(ball, L.serveDelay);
     }
   }
@@ -384,7 +417,9 @@ export class GameRules {
     // 全程球保護
     this.saveStarted = true;
     this.saveUntil = this.wizardUntil;
-    this.popup(`${W.label}！全部 ×${W.multiplier}`);
+    const banner = `${W.label}！全部 ×${W.multiplier}`;
+    this.popup(banner);
+    this.emitRule({ type: 'wizardStart', banner });
   }
 
   private endWizard(paid: boolean): void {
@@ -397,6 +432,7 @@ export class GameRules {
         this.stats.wizardBonus += bonus;
         this.best = Math.max(this.best, this.score);
         this.popup(`${this.cfg.rules.wizard.label}結束`, bonus);
+        this.emitRule({ type: 'wizardEnd', bonus });
       }
     }
     this.wizardScore = 0;
@@ -408,7 +444,10 @@ export class GameRules {
     this.lastRampAt = this.time;
     this.stats.maxCombo = Math.max(this.stats.maxCombo, this.combo);
     this.missionMaxCombo = Math.max(this.missionMaxCombo, this.combo);
-    if (this.combo >= 2) this.award(c.bonusPerStep * (this.combo - 1), `連續高架 ×${this.combo}`, host);
+    if (this.combo >= 2) {
+      this.award(c.bonusPerStep * (this.combo - 1), `連續高架 ×${this.combo}`, host);
+      this.emitRule({ type: 'combo', combo: this.combo });
+    }
   }
 
   // ---- 任務 ----
@@ -436,12 +475,15 @@ export class GameRules {
     if (this.missionProgress() < m.n) return;
     this.missionsDone++;
     this.stats.missionsCompleted++;
-    this.award(ms.reward, `任務完成：${m.label}`, null, false);
+    const banner = `任務完成：${m.label}`;
+    this.award(ms.reward, banner, null, false);
+    this.emitRule({ type: 'mission', label: m.label, banner });
     const eb = this.cfg.rules.extraBall;
     if (this.missionsDone === eb.atMission && this.extraBalls < eb.maxPerGame) {
       this.extraBalls++;
       this.stats.extraBalls++;
       this.popup('加一球！');
+      this.emitRule({ type: 'extraBall', banner: '加一球！' });
     }
     this.missionIndex = (this.missionIndex + 1) % ms.list.length;
     this.startMission();
@@ -463,10 +505,12 @@ export class GameRules {
       this.saveUntil = -1;
       this.combo = 0;
       this.popup('TILT 傾斜！');
+      this.emitRule({ type: 'tilt', banner: 'TILT 傾斜！' });
     } else {
       this.tiltWarnings++;
       this.stats.tiltWarnings++;
       this.popup(`警告 ${this.tiltWarnings}/${t.warnings}`);
+      this.emitRule({ type: 'tiltWarn', warnings: this.tiltWarnings });
     }
   }
 
@@ -491,6 +535,7 @@ export class GameRules {
       this.combo = 0;
       this.lastRampAt = -1;
       this.popup('球保護！再來一次');
+      this.emitRule({ type: 'ballSave' });
       host.scheduleServe(this.cfg.rules.ballSave.serveDelay, false);
       return;
     }
@@ -511,8 +556,10 @@ export class GameRules {
     this.resetRound();
     if (this.ball >= this.totalBalls) {
       this.state = 'gameOver';
+      this.emitRule({ type: 'gameOver' });
     } else {
       this.ball++;
+      this.emitRule({ type: 'ballLost' });
       host.scheduleServe(this.cfg.drain.resetDelay, true);
     }
   }

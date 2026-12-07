@@ -127,7 +127,10 @@ export class TableRenderer {
   bloomEnabled = true;
   private readonly ballGeo: THREE.SphereGeometry;
   private readonly ballMat: THREE.MeshStandardMaterial;
-  private readonly envRT: THREE.WebGLRenderTarget;
+  private envRT: THREE.WebGLRenderTarget;
+  private readonly canvasTextures: THREE.CanvasTexture[] = [];
+  private readonly sweetMin: number;
+  private readonly sweetMax: number;
   private readonly balls = new Map<number, THREE.Mesh>();
   private readonly ballTrails = new Map<number, BallTrail>();
   private readonly trailMesh: THREE.InstancedMesh;
@@ -224,6 +227,11 @@ export class TableRenderer {
     };
     const onContextRestored = () => {
       this.contextLost = false;
+      this.envRT.dispose();
+      this.envRT = this.buildEnvRT();
+      this.ballMat.envMap = this.envRT.texture;
+      this.ballMat.needsUpdate = true;
+      for (const tex of this.canvasTextures) tex.needsUpdate = true;
       this.resize();
       opts.onContextRestored?.();
     };
@@ -251,8 +259,10 @@ export class TableRenderer {
     this.scene.add(sun);
 
     // 星雲與星空背景
+    const nebulaTex = this.nebulaTexture();
+    this.canvasTextures.push(nebulaTex);
     this.nebulaMat = new THREE.MeshBasicMaterial({
-      map: this.nebulaTexture(),
+      map: nebulaTex,
       transparent: true,
       opacity: 0.78,
       depthWrite: false,
@@ -335,6 +345,7 @@ export class TableRenderer {
 
     // 桌面：程式化科幻航站檯面彩繪＋粗糙度微紋理
     const playfieldTex = this.buildPlayfieldTextures(W, L, g);
+    this.canvasTextures.push(playfieldTex.map, playfieldTex.emissiveMap, playfieldTex.roughnessMap);
     this.floorMat = new THREE.MeshStandardMaterial({
       color: C.floor,
       roughness: 0.72,
@@ -350,36 +361,25 @@ export class TableRenderer {
     floor.receiveShadow = true;
     this.table.add(floor);
 
-    // 地面動態指示箭頭：左鎖球高架、右雙球高架、上方技巧路線
+    // 地面動態指示箭頭：依高架幾何入口切線計算位置與角度
     const chevronGeo = this.makeChevronGeometry(2.3, 1.35);
-    const leftEntry = [
-      [-8.6, 16.4, 0.38],
-      [-9.5, 14.0, 0.38],
-      [-10.4, 11.6, 0.38],
-    ] as const;
-    for (const [ax, az, rot] of leftEntry) {
-      const mat = new THREE.MeshBasicMaterial({ color: C.rampLeft, transparent: true, opacity: 0.32 });
-      const mesh = new THREE.Mesh(chevronGeo, mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.rotation.z = rot;
-      mesh.position.set(ax, 0.04, az);
-      this.table.add(mesh);
-      this.leftArrowMats.push(mat);
-    }
-    const rightEntry = [
-      [3.4, 16.4, -0.38],
-      [4.3, 14.0, -0.38],
-      [5.2, 11.6, -0.38],
-    ] as const;
-    for (const [ax, az, rot] of rightEntry) {
-      const mat = new THREE.MeshBasicMaterial({ color: C.rampRight, transparent: true, opacity: 0.32 });
-      const mesh = new THREE.Mesh(chevronGeo, mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.rotation.z = rot;
-      mesh.position.set(ax, 0.04, az);
-      this.table.add(mesh);
-      this.rightArrowMats.push(mat);
-    }
+    const addRampArrows = (rampIndex: number, color: number, out: THREE.MeshBasicMaterial[]) => {
+      const ramp = g.ramps[rampIndex];
+      const s0 = ramp?.samples[0];
+      if (!s0) return;
+      const rot = Math.atan2(-s0.tx, -s0.tz);
+      for (const off of [-2.5, 0, 2.5]) {
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32 });
+        const mesh = new THREE.Mesh(chevronGeo, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.rotation.z = rot;
+        mesh.position.set(s0.x + s0.tx * off, 0.04, s0.z + s0.tz * off);
+        this.table.add(mesh);
+        out.push(mat);
+      }
+    };
+    addRampArrows(0, C.rampLeft, this.leftArrowMats);
+    addRampArrows(1, C.rampRight, this.rightArrowMats);
     this.skillArrowMat = new THREE.MeshBasicMaterial({ color: C.skill, transparent: true, opacity: 0.35 });
     const skillArrow = new THREE.Mesh(chevronGeo, this.skillArrowMat);
     skillArrow.rotation.x = -Math.PI / 2;
@@ -561,17 +561,17 @@ export class TableRenderer {
       }
     });
 
-    // 技巧路線判定線、雙球側道放球點（地面發光標示）
+    // 技巧路線判定線、雙球／三球側道放球點（地面發光標示）
     const sg = g.skillGate;
     this.table.add(this.floorStrip(sg.a, sg.b, 0.5, C.skill));
-    const rel = cfg.rules.multiballRelease;
-    const relMark = new THREE.Mesh(
-      new THREE.RingGeometry(cfg.ball.radius + 0.2, cfg.ball.radius + 0.6, 24),
-      new THREE.MeshBasicMaterial({ color: C.release }),
-    );
-    relMark.rotation.x = -Math.PI / 2;
-    relMark.position.set(rel[0], 0.03, rel[1]);
-    this.table.add(relMark);
+    const relGeo = new THREE.RingGeometry(cfg.ball.radius + 0.2, cfg.ball.radius + 0.6, 24);
+    const relMat = new THREE.MeshBasicMaterial({ color: C.release });
+    for (const rel of cfg.rules.multiballReleases) {
+      const relMark = new THREE.Mesh(relGeo, relMat);
+      relMark.rotation.x = -Math.PI / 2;
+      relMark.position.set(rel[0], 0.03, rel[1]);
+      this.table.add(relMark);
+    }
 
     // 擋板：與碰撞體同一組凸包頂點；外緣霓虹線，按下時變亮
     for (const spec of g.flippers) {
@@ -617,8 +617,10 @@ export class TableRenderer {
     // 發射道技巧力道區間燈條（沿分隔牆頂端）
     const pCfg = cfg.plunger;
     const [skLo, skHi] = cfg.skillShot.speedHint;
-    const sw0 = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
-    const sw1 = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    this.sweetMin = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    this.sweetMax = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    const sw0 = this.sweetMin;
+    const sw1 = this.sweetMax;
     const pullMax = pCfg.pullbackVisual;
     const zStart = lane.stopperZ + 1;
     const gaugeBase = new THREE.Mesh(
@@ -666,11 +668,7 @@ export class TableRenderer {
     this.table.add(this.spinnerFlap);
 
     // 鋼珠：鉻面，反射程式產生的環境（只給球用）
-    const envScene = new RoomEnvironment();
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRT = pmrem.fromScene(envScene, 0.04);
-    envScene.dispose();
-    pmrem.dispose();
+    this.envRT = this.buildEnvRT();
     this.ballGeo = new THREE.SphereGeometry(cfg.ball.radius, 32, 16);
     // 亮度壓在光暈門檻附近：只留一圈細亮邊，不要整顆變成白色光團（看不清球的位置）
     this.ballMat = new THREE.MeshStandardMaterial({
@@ -765,6 +763,15 @@ export class TableRenderer {
     this.composer.addPass(new OutputPass());
 
     this.resize();
+  }
+
+  private buildEnvRT(): THREE.WebGLRenderTarget {
+    const envScene = new RoomEnvironment();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const rt = pmrem.fromScene(envScene, 0.04);
+    envScene.dispose();
+    pmrem.dispose();
+    return rt;
   }
 
   private nebulaTexture(): THREE.CanvasTexture {
@@ -905,8 +912,14 @@ export class TableRenderer {
     }
     eCtx.globalAlpha = 1;
 
-    // 彈跳柱三角核心能量環
-    const [bcx, bcy] = toPx(-2.6, -32.3);
+    // 彈跳柱三角核心能量環（由實際彈跳柱平均座標推導）
+    const bumperCenterX = g.bumpers.length
+      ? g.bumpers.reduce((sum, b) => sum + b.x, 0) / g.bumpers.length
+      : g.centerX;
+    const bumperCenterZ = g.bumpers.length
+      ? g.bumpers.reduce((sum, b) => sum + b.z, 0) / g.bumpers.length
+      : -32.3;
+    const [bcx, bcy] = toPx(bumperCenterX, bumperCenterZ);
     eCtx.strokeStyle = '#4a8cff';
     eCtx.globalAlpha = 0.6;
     eCtx.lineWidth = 2.2;
@@ -1234,11 +1247,12 @@ export class TableRenderer {
     return r;
   }
 
-  render(frameDt: number): void {
+  render(frameDt: number, alpha = 1): void {
     if (this.contextLost) return;
     const sim = this.game.sim;
     const rules = this.game.rules;
     const reduce = this.prefersReducedMotion;
+    const interp = frameDt > 0 && alpha < 1;
     this.time += frameDt;
 
     this.aliveIds.clear();
@@ -1253,7 +1267,18 @@ export class TableRenderer {
       }
       const p = b.body.translation();
       const q = b.body.rotation();
-      m.position.set(p.x, p.y, p.z);
+      if (interp) {
+        const dx = p.x - b.renderPrevPos.x;
+        const dy = p.y - b.renderPrevPos.y;
+        const dz = p.z - b.renderPrevPos.z;
+        if (dx * dx + dy * dy + dz * dz < 100) {
+          m.position.set(b.renderPrevPos.x + dx * alpha, b.renderPrevPos.y + dy * alpha, b.renderPrevPos.z + dz * alpha);
+        } else {
+          m.position.set(p.x, p.y, p.z);
+        }
+      } else {
+        m.position.set(p.x, p.y, p.z);
+      }
       m.quaternion.set(q.x, q.y, q.z, q.w);
 
       if (!reduce && frameDt > 0) {
@@ -1365,7 +1390,10 @@ export class TableRenderer {
     }
 
     for (let i = 0; i < 2; i++) {
-      this.flippers[i].rotation.y = -sim.flipperAngles[i];
+      const ang = interp
+        ? sim.prevFlipperAngles[i] + (sim.flipperAngles[i] - sim.prevFlipperAngles[i]) * alpha
+        : sim.flipperAngles[i];
+      this.flippers[i].rotation.y = -ang;
       this.flipperGlow[i].color.setHex(sim.flipperPressed[i] ? 0xffffff : C.flipperGlow);
     }
     this.gate.visible = sim.phys.gateEnabled;
@@ -1479,11 +1507,7 @@ export class TableRenderer {
     const springScaleZ = Math.max(0.35, 1 - sim.charge * 0.58);
     this.plungerSpring.scale.z = springScaleZ;
     this.plungerSpring.position.z = this.plungerSpringZ0 - pull * 0.15;
-    const [skLo, skHi] = this.cfg.skillShot.speedHint;
-    const pCfg = this.cfg.plunger;
-    const sw0 = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
-    const sw1 = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
-    this.skillZoneLedMat.opacity = sim.charge >= sw0 && sim.charge <= sw1 && sim.charge > 0 ? 1 : 0.45;
+    this.skillZoneLedMat.opacity = sim.charge >= this.sweetMin && sim.charge <= this.sweetMax && sim.charge > 0 ? 1 : 0.45;
 
     if (!reduce) this.stars.rotation.y += frameDt * (rules.wizardActive ? 0.045 : 0.004);
 
@@ -1526,6 +1550,11 @@ export class TableRenderer {
     if (!disposedMaterials.has(this.ballMat)) this.ballMat.dispose();
     this.envRT.dispose();
     this.composerRT.dispose();
+    this.bloom.dispose();
+    for (const pass of this.composer.passes) {
+      const disposable = pass as { dispose?: () => void };
+      if (disposable !== this.bloom && typeof disposable.dispose === 'function') disposable.dispose();
+    }
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

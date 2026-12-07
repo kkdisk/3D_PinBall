@@ -1,7 +1,7 @@
 /**
  * 進入點：固定時間步長主迴圈、毛玻璃計分板、浮動提示、暫停設定、音效、本機最高分、觸控，以及開發 HUD。
  */
-import { Game } from './game/game';
+import { Game, type RuleEvent } from './game/game';
 import type { ScorePopup } from './game/rules';
 import { InputState, type DevAction } from './input';
 import { Sfx } from './platform/audio';
@@ -35,7 +35,16 @@ function kbd(label: string): HTMLElement {
   return el('kbd', undefined, [label]);
 }
 
+function setText(node: Node, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function setWidth(node: HTMLElement, width: string): void {
+  if (node.style.width !== width) node.style.width = width;
+}
+
 const PLAYER_ACTIONS = new Set<DevAction>(['replay', 'nudgeUp', 'nudgeLeft', 'nudgeRight', 'mute', 'help', 'pause']);
+const PAUSED_ALLOWED_ACTIONS = new Set<DevAction>(['pause', 'mute', 'help', 'devPanel']);
 const RING_CIRCUMFERENCE = 207.35;
 
 async function main() {
@@ -96,6 +105,7 @@ async function main() {
   syncReducedMotionBody();
 
   let devPanel = devAllowed && params.has('dev');
+  game.sim.monitorEnabled = devAllowed || devPanel;
   hud.classList.toggle('hidden', !devPanel);
 
   // 畫質：?fx=low / ?fx=high 優先；否則依本機設定，再依偏好減少動態或低幀率自動關
@@ -226,7 +236,7 @@ async function main() {
       onNudge: () => doNudge('up'),
       onActivate: () => {
         touchOn = true;
-        touchLayer.classList.remove('hidden');
+        touchLayer.classList.remove('hidden', 'desktop');
         setHelpOpen(false);
         showTouchUi();
         scheduleLayout();
@@ -235,9 +245,11 @@ async function main() {
   );
   // 桌機也要讓滑鼠點畫面能操作擋板（觸控層一直存在，只是提示圖示在手機才顯示）
   touchLayer.classList.remove('hidden');
-  if (!touch.active) touchLayer.classList.add('desktop');
-  for (const node of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) {
-    node.classList.toggle('hidden', !touch.active);
+  if (!touch.active) {
+    touchLayer.classList.add('desktop');
+    for (const node of touchLayer.querySelectorAll<HTMLElement>('.zone, #touch-launch, #touch-nudge')) {
+      node.classList.add('hidden');
+    }
   }
 
   const runBatch = () => {
@@ -265,16 +277,22 @@ async function main() {
   let prevTargetScore = 0;
   let scoreBumpTimer = 0;
   let bannerTimer = 0;
+  let bannerAnim: Animation | null = null;
   let lastPopupObj: ScorePopup | null = null;
 
   const startGame = () => {
     flushBest();
     game.newGame();
+    game.takeRuleEvents();
+    prevPressed[0] = false;
+    prevPressed[1] = false;
     bestAtGameStart = game.rules.best;
     displayScore = 0;
     prevTargetScore = 0;
     scoreBumpTimer = 0;
     bannerTimer = 0;
+    bannerAnim?.cancel();
+    bannerAnim = null;
     bannerEl.classList.add('hidden');
     calloutsEl.replaceChildren();
     lastPopupObj = null;
@@ -337,11 +355,22 @@ async function main() {
     startGame();
   });
 
+  const rulesGuideEl = el('details', 'rules-guide', [
+    el('summary', undefined, ['玩法與得分規則']),
+    el('ul', undefined, [
+      el('li', undefined, ['操作：桌機用 ← / Z 與 → / / 控擋板、空白鍵蓄力發球、↑ / A / D 搖檯；手機點左／右半邊控擋板，右下角長按發球。']),
+      el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
+      el('li', undefined, ['雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。']),
+      el('li', undefined, ['任務與重力風暴：依序完成任務提升結算倍率並拿加球；一輪任務全破進入重力風暴 ×3。']),
+    ]),
+  ]);
+
   const pauseCardEl = el('div', 'card', [
     pauseTitleEl,
     volRow,
     bloomRow,
     motionRow,
+    rulesGuideEl,
     el('div', 'modal-actions', [pauseResumeBtn, pauseRestartBtn]),
   ]);
   pauseEl.replaceChildren(pauseCardEl);
@@ -364,6 +393,7 @@ async function main() {
   function setPaused(next: boolean) {
     if (paused === next) return;
     paused = next;
+    input.suspended = paused;
     pauseEl.classList.toggle('hidden', !paused);
     btnPause.setAttribute('aria-expanded', String(paused));
     if (paused) {
@@ -568,9 +598,11 @@ async function main() {
 
   let lastHudAt = -Infinity;
   const handle = (a: DevAction) => {
+    if (paused && !PAUSED_ALLOWED_ACTIONS.has(a)) return;
     if (a === 'devPanel') {
       if (!devAllowed) return;
       devPanel = !devPanel;
+      game.sim.monitorEnabled = devAllowed || devPanel;
       hud.classList.toggle('hidden', !devPanel);
       renderHelp();
       if (devPanel) updateHud();
@@ -680,99 +712,119 @@ async function main() {
   let fpsFrames = 0;
   let lowFpsSeconds = 0;
   const prevPressed: [boolean, boolean] = [false, false];
-  let prevBallsLost = 0;
-  let prevMbStarts = 0;
-  let prevState = game.rules.state;
-  const prevM3 = { missions: 0, extra: 0, saves: 0, warns: 0, tilts: 0, combo: 0, locks: 0, mb3: 0, wizards: 0, wizardBonus: 0 };
 
-  function sounds(newEvents: typeof game.history) {
+  function sounds(newEvents: typeof game.history, ruleEvents: RuleEvent[]) {
     const sim = game.sim;
+    const g = sim.geom;
+    const halfW = g.halfW || 1;
     for (let i = 0; i < 2; i++) {
-      if (sim.flipperPressed[i] && !prevPressed[i]) sfx.play('flipper');
+      if (sim.flipperPressed[i] && !prevPressed[i]) sfx.play('flipper', 1, i === 0 ? -0.35 : 0.35);
       prevPressed[i] = sim.flipperPressed[i];
     }
     for (const e of newEvents) {
       switch (e.type) {
-        case 'bumper':
-          sfx.play('bumper');
+        case 'bumper': {
+          const bp = g.bumpers[e.index];
+          sfx.play('bumper', 1, bp ? (bp.x / halfW) * 0.7 : 0);
           break;
-        case 'target':
-          sfx.play('target', e.impact / 150);
+        }
+        case 'target': {
+          const t = g.targets[e.index];
+          sfx.play('target', e.impact / 150, t ? (t.x / halfW) * 0.7 : 0);
           break;
+        }
         case 'rampEnter':
-          sfx.play('rampEnter');
+          sfx.play('rampEnter', 1, e.ramp === 'left' ? -0.5 : 0.5);
           break;
         case 'ramp':
-          sfx.play('ramp');
+          sfx.play('ramp', 1, e.ramp === 'left' ? -0.5 : 0.5);
           break;
         case 'skillShot':
-          sfx.play('skill');
+          sfx.play('skill', 1, (cfg.skillShot.lane.centerX / halfW) * 0.6);
           break;
         case 'launch':
-          sfx.play('launch', e.speed / cfg.plunger.maxSpeed);
+          sfx.play('launch', e.speed / cfg.plunger.maxSpeed, 0.65);
           break;
         case 'drain':
           sfx.play('drain');
           break;
-        case 'spinner':
-          sfx.play('spinner', e.spins / 8);
+        case 'spinner': {
+          const spCenter = (cfg.spinner.x0 + cfg.spinner.x1) / 2;
+          sfx.play('spinner', e.spins / 8, (spCenter / halfW) * 0.6);
+          break;
+        }
+      }
+    }
+    for (const re of ruleEvents) {
+      switch (re.type) {
+        case 'multiball':
+          sfx.play(re.balls === 3 ? 'multiball3' : 'multiball');
+          showBanner(re.banner);
+          break;
+        case 'lockLit':
+          showBanner(re.banner);
+          break;
+        case 'lock':
+          sfx.play('lock');
+          break;
+        case 'combo':
+          sfx.play('combo', 1 + 0.15 * (re.combo - 2));
+          break;
+        case 'mission':
+          sfx.play('mission');
+          showBanner(re.banner);
+          break;
+        case 'extraBall':
+          sfx.play('extraBall');
+          showBanner(re.banner);
+          break;
+        case 'ballSave':
+          sfx.play('ballSave');
+          break;
+        case 'tiltWarn':
+          sfx.play('tiltWarn');
+          break;
+        case 'tilt':
+          sfx.play('tilt');
+          showBanner(re.banner);
+          break;
+        case 'wizardStart':
+          sfx.play('wizardStart');
+          showBanner(re.banner);
+          break;
+        case 'wizardEnd':
+          sfx.play('wizardEnd');
+          break;
+        case 'ballLost':
+          sfx.play('ballLost');
+          break;
+        case 'gameOver':
+          sfx.play('gameOver');
           break;
       }
     }
-    const st = game.rules.stats;
-    if (st.multiballStarts > prevMbStarts) sfx.play('multiball');
-    if (st.ballsLost > prevBallsLost && game.rules.state === 'playing') sfx.play('ballLost');
-    if (game.rules.state === 'gameOver' && prevState !== 'gameOver') sfx.play('gameOver');
-    const r = game.rules;
-    if (r.combo >= 2 && r.combo > prevM3.combo) sfx.play('combo', 1 + 0.15 * (r.combo - 2));
-    if (st.missionsCompleted > prevM3.missions) sfx.play('mission');
-    if (st.extraBalls > prevM3.extra) sfx.play('extraBall');
-    if (st.ballSaves > prevM3.saves) sfx.play('ballSave');
-    if (st.tiltWarnings > prevM3.warns) sfx.play('tiltWarn');
-    if (st.tilts > prevM3.tilts) sfx.play('tilt');
-    if (st.multiball3Starts > prevM3.mb3) sfx.play('multiball3');
-    else if (st.locks > prevM3.locks) sfx.play('lock');
-    if (st.wizardStarts > prevM3.wizards) sfx.play('wizardStart');
-    if (st.wizardBonus > prevM3.wizardBonus) sfx.play('wizardEnd');
-    prevM3.locks = st.locks;
-    prevM3.mb3 = st.multiball3Starts;
-    prevM3.wizards = st.wizardStarts;
-    prevM3.wizardBonus = st.wizardBonus;
-    prevM3.missions = st.missionsCompleted;
-    prevM3.extra = st.extraBalls;
-    prevM3.saves = st.ballSaves;
-    prevM3.warns = st.tiltWarnings;
-    prevM3.tilts = st.tilts;
-    prevM3.combo = r.combo;
-    prevMbStarts = st.multiballStarts;
-    prevBallsLost = st.ballsLost;
-    prevState = game.rules.state;
   }
 
   function showBanner(text: string) {
-    bannerEl.textContent = text;
+    setText(bannerEl, text);
     bannerEl.classList.remove('hidden');
-    if (!view.prefersReducedMotion) {
-      bannerEl.style.animation = 'none';
-      void bannerEl.offsetHeight;
-      bannerEl.style.animation = '';
+    if (!view.prefersReducedMotion && typeof bannerEl.animate === 'function') {
+      bannerAnim?.cancel();
+      bannerAnim = bannerEl.animate(
+        [
+          { opacity: 0, transform: 'translate(-50%, 12px) scale(0.88)' },
+          { opacity: 1, transform: 'translate(-50%, 0) scale(1.03)', offset: 0.15 },
+          { opacity: 1, transform: 'translate(-50%, 0) scale(1)', offset: 0.82 },
+          { opacity: 0, transform: 'translate(-50%, -10px) scale(0.97)' },
+        ],
+        { duration: 1700, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+      );
     }
     bannerTimer = 1.7;
   }
 
   function pushCallout(p: ScorePopup) {
     const label = `${p.text}${p.points ? ` +${p.points.toLocaleString()}` : ''}`;
-    if (
-      p.text === '雙球！' ||
-      p.text === '三球！' ||
-      p.text === 'TILT 傾斜！' ||
-      p.text === '加一球！' ||
-      p.text.startsWith('鎖球燈亮') ||
-      p.text.startsWith(cfg.rules.wizard.label) ||
-      p.text.startsWith('任務完成')
-    ) {
-      showBanner(p.text);
-    }
     const chip = el('div', 'callout-chip', [label]);
     if (view.prefersReducedMotion) {
       setTimeout(() => chip.remove(), 1100);
@@ -784,6 +836,7 @@ async function main() {
   }
 
   let overOpen = false;
+  let overTouchMode = touch.active;
   function updateScore(frameDt: number) {
     const r = game.rules;
     const sim = game.sim;
@@ -801,9 +854,9 @@ async function main() {
     } else {
       displayScore += (r.score - displayScore) * Math.min(1, frameDt * 18);
     }
-    scorePtsEl.textContent = Math.round(displayScore).toLocaleString();
+    setText(scorePtsEl, Math.round(displayScore).toLocaleString());
 
-    scoreBallSpan.textContent = `球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}`;
+    setText(scoreBallSpan, `球 ${Math.min(r.ball, r.totalBalls)}/${r.totalBalls}`);
     for (let i = 0; i < lightLampEls.length; i++) {
       lightLampEls[i].classList.toggle('lit', !!r.lights[i]);
     }
@@ -811,16 +864,16 @@ async function main() {
       lockLampEls[i].classList.toggle('lit', i < r.locked);
     }
     lockLitEl.classList.toggle('hidden', !r.lockLit);
-    lockLitEl.textContent = r.lockLit ? '亮' : '';
+    setText(lockLitEl, r.lockLit ? '亮' : '');
 
     scoreMbSpan.classList.toggle('hidden', !r.multiball);
     if (r.multiball) {
       const mbx = r.multiballX(game);
-      scoreMbSpan.textContent = `${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}`;
+      setText(scoreMbSpan, `${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}`);
     } else {
-      scoreMbSpan.textContent = '';
+      setText(scoreMbSpan, '');
     }
-    scoreBestSpan.textContent = `最高 ${r.best.toLocaleString()}`;
+    setText(scoreBestSpan, `最高 ${r.best.toLocaleString()}`);
 
     const playing = r.state === 'playing';
     scoreStatusEl.classList.toggle('hidden', !playing);
@@ -830,13 +883,19 @@ async function main() {
       const normal = !wiz && !tilt;
       statusWizardSpan.classList.toggle('hidden', !wiz);
       if (wiz) {
-        statusWizardText.nodeValue = `${cfg.rules.wizard.label} ×${cfg.rules.wizard.multiplier}　${Math.ceil(r.wizardRemaining)}s　+${r.wizardScore.toLocaleString()}`;
-        statusWizardFill.style.width = `${Math.min(100, (r.wizardRemaining / Math.max(0.1, cfg.rules.wizard.seconds)) * 100).toFixed(1)}%`;
+        setText(
+          statusWizardText,
+          `${cfg.rules.wizard.label} ×${cfg.rules.wizard.multiplier}　${Math.ceil(r.wizardRemaining)}s　+${r.wizardScore.toLocaleString()}`,
+        );
+        setWidth(
+          statusWizardFill,
+          `${Math.min(100, (r.wizardRemaining / Math.max(0.1, cfg.rules.wizard.seconds)) * 100).toFixed(1)}%`,
+        );
       } else {
-        statusWizardText.nodeValue = '';
+        setText(statusWizardText, '');
       }
       statusTiltSpan.classList.toggle('hidden', !tilt);
-      statusTiltSpan.textContent = tilt ? 'TILT 傾斜 — 擋板鎖住，等球落下' : '';
+      setText(statusTiltSpan, tilt ? 'TILT 傾斜 — 擋板鎖住，等球落下' : '');
       statusMissionSpan.classList.toggle('hidden', !normal);
       statusBonusSpan.classList.toggle('hidden', !normal);
       statusSaveSpan.classList.toggle('hidden', !normal || !r.saveActive);
@@ -844,31 +903,34 @@ async function main() {
       statusComboSpan.classList.toggle('hidden', !normal || r.combo < 2);
       if (normal) {
         const m = r.mission;
-        statusMissionLabel.nodeValue = `任務 ${m.label} `;
-        statusMissionProgress.textContent = `${m.progress}/${m.n}`;
-        statusMissionFill.style.width = `${Math.min(100, (m.progress / Math.max(1, m.n)) * 100).toFixed(1)}%`;
-        statusBonusSpan.textContent = `結算 ×${r.bonusX}`;
+        setText(statusMissionLabel, `任務 ${m.label} `);
+        setText(statusMissionProgress, `${m.progress}/${m.n}`);
+        setWidth(statusMissionFill, `${Math.min(100, (m.progress / Math.max(1, m.n)) * 100).toFixed(1)}%`);
+        setText(statusBonusSpan, `結算 ×${r.bonusX}`);
         if (r.saveActive) {
-          statusSaveText.nodeValue = `保護 ${Math.ceil(r.saveRemaining)}s`;
-          statusSaveFill.style.width = `${Math.min(100, (r.saveRemaining / Math.max(0.1, cfg.rules.ballSave.seconds)) * 100).toFixed(1)}%`;
+          setText(statusSaveText, `保護 ${Math.ceil(r.saveRemaining)}s`);
+          setWidth(
+            statusSaveFill,
+            `${Math.min(100, (r.saveRemaining / Math.max(0.1, cfg.rules.ballSave.seconds)) * 100).toFixed(1)}%`,
+          );
         } else {
-          statusSaveText.nodeValue = '';
+          setText(statusSaveText, '');
         }
-        statusWarnSpan.textContent = r.tiltWarnings > 0 ? `警告 ${r.tiltWarnings}/${cfg.rules.tilt.warnings}` : '';
-        statusComboSpan.textContent = r.combo >= 2 ? `連續 ×${r.combo}` : '';
+        setText(statusWarnSpan, r.tiltWarnings > 0 ? `警告 ${r.tiltWarnings}/${cfg.rules.tilt.warnings}` : '');
+        setText(statusComboSpan, r.combo >= 2 ? `連續 ×${r.combo}` : '');
       } else {
-        statusMissionLabel.nodeValue = '';
-        statusMissionProgress.textContent = '';
-        statusBonusSpan.textContent = '';
-        statusSaveText.nodeValue = '';
-        statusWarnSpan.textContent = '';
-        statusComboSpan.textContent = '';
+        setText(statusMissionLabel, '');
+        setText(statusMissionProgress, '');
+        setText(statusBonusSpan, '');
+        setText(statusSaveText, '');
+        setText(statusWarnSpan, '');
+        setText(statusComboSpan, '');
       }
     }
 
     const ready = playing && !!sim.readyBall && sim.balls.length === 1;
     readyHintEl.classList.toggle('hidden', !ready);
-    readyHintEl.textContent = ready ? (touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射') : '';
+    setText(readyHintEl, ready ? (touch.active ? '按住「發球」蓄力，放開發射' : '按住空白鍵蓄力，放開發射') : '');
 
     // 獨立浮動提示與橫幅
     if (r.popups.length === 0) {
@@ -890,9 +952,11 @@ async function main() {
     const showGauge = !touch.active && playing && !!sim.readyBall && sim.charge > 0;
     chargeGaugeEl.classList.toggle('hidden', !showGauge);
     chargeGaugeEl.classList.toggle('sweet', inSweet);
-    gaugeFillEl.style.height = `${(sim.charge * 100).toFixed(1)}%`;
+    const gaugeHeight = `${(sim.charge * 100).toFixed(1)}%`;
+    if (gaugeFillEl.style.height !== gaugeHeight) gaugeFillEl.style.height = gaugeHeight;
 
-    launchRingFill.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - sim.charge)).toFixed(2);
+    const dashOffset = (RING_CIRCUMFERENCE * (1 - sim.charge)).toFixed(2);
+    if (launchRingFill.style.strokeDashoffset !== dashOffset) launchRingFill.style.strokeDashoffset = dashOffset;
     touchLaunchBtn.classList.toggle('sweet', sim.charge > 0 && inSweet);
 
     const ctl = input.controls();
@@ -901,22 +965,23 @@ async function main() {
     touchEdgeRight.classList.toggle('active', activeTouch && ctl.right);
 
     const isOver = r.state === 'gameOver';
-    if (isOver) {
+    if (isOver && (!overOpen || overTouchMode !== touch.active)) {
+      overTouchMode = touch.active;
       const record = r.score > 0 && r.score >= r.best && r.score > bestAtGameStart;
-      overPtsEl.textContent = r.score.toLocaleString();
+      setText(overPtsEl, r.score.toLocaleString());
       overRecordEl.classList.toggle('hidden', !record);
-      overRecordEl.textContent = record ? 'NEW RECORD 新紀錄！' : '';
-      overBestEl.textContent = `最高分 ${r.best.toLocaleString()}`;
-      statMissionCell.textContent = `任務 ${r.stats.missionsCompleted}`;
-      statBonusCell.textContent = `結算 +${r.stats.bonusTotal.toLocaleString()}`;
-      statComboCell.textContent = `最多連續 ×${Math.max(1, r.stats.maxCombo)}`;
+      setText(overRecordEl, record ? 'NEW RECORD 新紀錄！' : '');
+      setText(overBestEl, `最高分 ${r.best.toLocaleString()}`);
+      setText(statMissionCell, `任務 ${r.stats.missionsCompleted}`);
+      setText(statBonusCell, `結算 +${r.stats.bonusTotal.toLocaleString()}`);
+      setText(statComboCell, `最多連續 ×${Math.max(1, r.stats.maxCombo)}`);
       statMb3Cell.classList.toggle('hidden', !r.stats.multiball3Starts);
-      statMb3Cell.textContent = r.stats.multiball3Starts ? `三球 ${r.stats.multiball3Starts}` : '';
+      setText(statMb3Cell, r.stats.multiball3Starts ? `三球 ${r.stats.multiball3Starts}` : '');
       statWizardCell.classList.toggle('hidden', !r.stats.wizardStarts);
-      statWizardCell.textContent = r.stats.wizardStarts ? `風暴 +${r.stats.wizardBonus.toLocaleString()}` : '';
+      setText(statWizardCell, r.stats.wizardStarts ? `風暴 +${r.stats.wizardBonus.toLocaleString()}` : '');
       statExtraCell.classList.toggle('hidden', !r.stats.extraBalls);
-      statExtraCell.textContent = r.stats.extraBalls ? `加球 ${r.stats.extraBalls}` : '';
-      overReplayBtn.textContent = `再玩一局${touch.active ? '' : '（Enter）'}`;
+      setText(statExtraCell, r.stats.extraBalls ? `加球 ${r.stats.extraBalls}` : '');
+      setText(overReplayBtn, `再玩一局${touch.active ? '' : '（Enter）'}`);
     }
     if (isOver !== overOpen) {
       overOpen = isOver;
@@ -1004,10 +1069,11 @@ async function main() {
       const controls = input.controls();
       const fresh: (GameEvent & { t: number })[] = [];
       for (let i = 0; i < steps; i++) fresh.push(...game.step(controls));
+      const ruleEvents = game.takeRuleEvents();
       for (const e of fresh) view.onEvent(e);
 
-      const ballLostThisFrame = game.rules.stats.ballsLost > prevBallsLost;
-      sounds(fresh);
+      const ballLostThisFrame = ruleEvents.some((e) => e.type === 'ballLost' || e.type === 'gameOver');
+      sounds(fresh, ruleEvents);
 
       if (game.rules.best > prefs.best) {
         if (game.rules.state === 'gameOver' || ballLostThisFrame || now - lastBestSaveAt >= 200) {
@@ -1017,7 +1083,7 @@ async function main() {
       }
     }
 
-    view.render(paused ? 0 : delta);
+    view.render(paused ? 0 : delta, paused ? 1 : stepper.alpha);
     updateScore(paused ? 0 : delta);
     if (devPanel && now - lastHudAt >= 100) {
       lastHudAt = now;

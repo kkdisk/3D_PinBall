@@ -76,6 +76,8 @@ export interface Ball {
   collider: RAPIER.Collider;
   phase: BallPhase;
   prevPos: V3;
+  /** 渲染內插用的上一個物理步位置（於物理步進前寫入） */
+  renderPrevPos: V3;
   prevVel: V3;
   stuckTimer: number;
   stuckReported: boolean;
@@ -137,11 +139,13 @@ export class Simulation {
   lastLaunchSpeed = 0;
   /** 下一顆送出的球是否可觸發技巧路線（gameRules 設定） */
   skillArmedOnServe = true;
+  /** 是否在每步執行射線與點包含穿透監測（測試／開發模式開啟） */
+  monitorEnabled = true;
 
   private gameEvents: GameEvent[] = [];
   private nextBallId = 1;
   private prevLaunchHeld = false;
-  private prevFlipperAngles: [number, number];
+  prevFlipperAngles: [number, number];
 
   constructor(cfg: TableConfig = tableConfig) {
     this.cfg = cfg;
@@ -215,6 +219,7 @@ export class Simulation {
       collider,
       phase,
       prevPos: { ...pos },
+      renderPrevPos: { ...pos },
       prevVel: { ...vel },
       stuckTimer: 0,
       stuckReported: false,
@@ -285,6 +290,7 @@ export class Simulation {
     b.body.setLinvel({ x: 0, y: 0, z: -speed }, true);
     b.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     b.prevPos = { ...this.geom.ballRest };
+    b.renderPrevPos = { ...this.geom.ballRest };
     b.phase = 'lane';
     b.launchedAt = this.time;
     b.skillArmed = this.skillArmedOnServe;
@@ -380,7 +386,13 @@ export class Simulation {
     }
     this.prevLaunchHeld = controls.launch;
 
-    // 3) 物理一步
+    // 3) 物理一步（先記錄本步前球心位置供渲染層內插）
+    for (const b of this.balls) {
+      const p = b.body.translation();
+      b.renderPrevPos.x = p.x;
+      b.renderPrevPos.y = p.y;
+      b.renderPrevPos.z = p.z;
+    }
     this.phys.step();
     this.time += dt;
     this.steps++;
@@ -422,7 +434,7 @@ export class Simulation {
       this.maxSpeed = Math.max(this.maxSpeed, speed);
       b.maxSpeed = Math.max(b.maxSpeed, speed);
 
-      this.monitor(b, b.prevPos, pos);
+      if (this.monitorEnabled) this.monitor(b, b.prevPos, pos);
       this.trackRoutes(b, b.prevPos, pos);
 
       const lane = cfg.launchLane;
