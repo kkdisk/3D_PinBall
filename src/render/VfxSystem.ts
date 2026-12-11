@@ -205,6 +205,27 @@ export class VfxSystem {
       const sx = (sp.x0 + sp.x1) / 2;
       this.spawnBurst(sx, 1.6, sp.z, C.spinner, 8);
       this.spawnLight(sx, 2.5, sp.z, C.spinner, 44, 0.18);
+    } else if (e.type === 'slingshot') {
+      const sl = g.slingshots[e.index];
+      if (sl) {
+        const sx = (sl.kickA[0] + sl.kickB[0]) / 2 + sl.nx * 0.6;
+        const sz = (sl.kickA[1] + sl.kickB[1]) / 2 + sl.nz * 0.6;
+        this.spawnBurst(sx, sl.height * 0.55, sz, C.slingshot, 11);
+        this.spawnRing(sx, 0.14, sz, C.slingshot, 3.6);
+        this.spawnLight(sx, sl.height + 1, sz, C.slingshot, 58, 0.2);
+      }
+    } else if (e.type === 'rollover') {
+      const ro = g.rollovers[e.index];
+      if (ro) {
+        this.spawnBurst(ro.cx, 0.8, ro.z, C.rolloverLit, 6);
+        this.spawnRing(ro.cx, 0.1, ro.z, C.rolloverLit, 2.4);
+      }
+    } else if (e.type === 'dropBankClear') {
+      const cx = g.targets.length ? g.targets.reduce((a, t) => a + t.x, 0) / g.targets.length : g.centerX;
+      const cz = g.targets.length ? g.targets.reduce((a, t) => a + t.z, 0) / g.targets.length : -19.5;
+      this.spawnBurst(cx, 1.8, cz, C.targetLit, 16);
+      this.spawnRing(cx, 0.15, cz, C.targetLit, 5.2);
+      this.spawnLight(cx, 3.5, cz, C.targetLit, 70, 0.3);
     }
   }
 

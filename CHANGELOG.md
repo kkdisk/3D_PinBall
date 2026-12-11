@@ -4,6 +4,24 @@
 
 ---
 
+## [v0.9.0] - 2026-12-11（Phase 2：經典彈珠檯機構、雙檯面切換與視聽升級）
+
+### 新增功能與雙檯面切換
+- **雙檯面熱切換（進化版 v0.9 ⇄ 經典版 v0.8）**：保留原有 `v0.8` 經典配置（`tableConfig`）並新增 `modernTableConfig`；玩家可於暫停／設定彈窗即時切換檯面（不重整頁面、自動釋放重建 3D 與物理世界），或透過 `?table=classic`／`?table=modern` 指定；雙檯面各自保存獨立最高分，舊版紀錄自動遷移至經典版。
+- **左右三角 Slingshots ＋ Inlane / Outlane 分道**：新增發光三角彈性彈射斜邊（+150 分、膠條彈震與火花特效），升級側邊 Inlane／Outlane 雙軌分道並微調高架回落路徑安全匯入 Inlane。
+- **Drop Targets 可擊倒目標組 ＋ 頂部 ABC Rollover**：中段立靶升級為擊倒下沉並全倒獎勵 1,500 分的可擊倒目標組（等待上方無球占據才安全重置升起）；頂部新增 A/B/C 三通道感應（+250 分），支援左右擋板即時移燈，全亮獎勵 1,500 分與結算倍率 +1。
+- **Auto-Plunger 自動發球器**：於球保護救球與鎖球補球後，自動進行 0.7 秒青綠電磁充能並擊發進場（玩家主動蓄力時交回手控，不干擾開局技巧路線）。
+
+### 視聽與觸覺升級
+- **3D 世界座標漂浮分數（[FloatingScoreUi.ts](src/ui/FloatingScoreUi.ts)）**：撞擊事件即時透過相機投影於 3D 位置顯示上飄霓虹分數（14 槽固定物件池，遵守 `prefersReducedMotion`）。
+- **程序化自適應 Synthwave BGM ＋ 滾球底噪**：[audio.ts](src/platform/audio.ts) 依一般／多球／重力風暴動態疊加 Synthwave 節拍與琶音，並隨下層球速即時調變濾波白噪滾球底噪，新增音樂音量控制與暫停／分頁隱藏自動靜音。
+- **行動端 Haptics 微震動（[haptics.ts](src/platform/haptics.ts)）**：支援裝置於擋板、彈跳柱、Slingshot、目標、搖檯及重大事件觸發短脈衝震動，設定彈窗提供開關。
+
+### 驗證與品質
+- 新增 [tests/m5.test.ts](tests/m5.test.ts) 與 [scripts/m5-browser.mjs](scripts/m5-browser.mjs)，完成 `modern` 全場 738 點卡球搜尋（0 卡死）、50 連高速批次（0 違規），以及 Chrome / Edge 5 套瀏覽器自動化實測（194/194 全數通過，0 console 錯誤）。
+
+---
+
 ## [v0.8.0] - 2026-12-11（Phase 1：模組化重構與工程底座升級）
 
 ### 新增與工程化

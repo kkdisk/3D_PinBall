@@ -12,6 +12,8 @@
 
 export type MissionKind = 'ramps' | 'bumper' | 'combo' | 'spin' | 'target' | 'ramp:left' | 'ramp:right' | 'skill';
 
+export type TablePreset = 'modern' | 'classic';
+
 export interface MissionSpec {
   readonly id: string;
   readonly kind: MissionKind;
@@ -28,6 +30,7 @@ export type Vec2 = readonly [x: number, z: number];
 export type RampPoint = readonly [x: number, z: number, y: number];
 
 export const tableConfig = {
+  preset: 'classic' as TablePreset,
   units: { name: 'cm', unitsPerMeter: 100 },
 
   /** 桌面外框（內側淨空） */
@@ -163,6 +166,58 @@ export const tableConfig = {
     /** 有效撞擊：撞擊前球速在目標法向的分量至少這麼大 */
     minImpactSpeed: 25,
     cooldown: 0.3,
+    /** 是否為可擊倒目標組（Drop Targets）；全倒後延遲重置 */
+    dropEnabled: false,
+    resetDelay: 0.8,
+    resetClearRadius: 3.2,
+  },
+
+  /** 左右三角主動彈射器（Slingshots）：classic 關閉，modern 開啟 */
+  slingshots: {
+    enabled: false,
+    kickSpeed: 165,
+    cooldown: 0.14,
+    rekickAfter: 0.25,
+    height: 3.0,
+    restitution: 0.55,
+    /** 左三角頂點（前兩點連成外側垂直邊，第一與第三點連成主動彈射斜邊；右側依 centerX 鏡射） */
+    left: [
+      [-18.0, 24.5],
+      [-18.0, 30.8],
+      [-13.2, 33.8],
+    ] as readonly [Vec2, Vec2, Vec2],
+  },
+
+  /** Inlane / Outlane 分道（modern 啟用並取代舊單層 guides + inlanes） */
+  outlanes: {
+    enabled: false,
+    dividerX: -22.2,
+    dividerTopZ: 25.5,
+    dividerBottomZ: 34.0,
+    guideTo: [-13.1, 39.0] as Vec2,
+    thickness: 1.2,
+    height: 3.6,
+  },
+
+  /** 頂部 A / B / C 通道 Rollover（支援擋板按鍵切燈） */
+  rollovers: {
+    enabled: false,
+    z: -44.6,
+    topZ: -46.2,
+    bottomZ: -43.0,
+    postThickness: 0.5,
+    postHeight: 3.0,
+    maxBallY: 3.0,
+    cooldown: 0.35,
+    postsX: [-13.8, -9.8, -5.8, -1.8] as readonly number[],
+    labels: ['A', 'B', 'C'] as readonly string[],
+  },
+
+  /** 自動發球器（球保護重發與鎖球補球時自動發射） */
+  autoPlunger: {
+    enabled: false,
+    delay: 0.7,
+    speed: 280,
   },
 
   /** 中央分流塊（導向護欄）：把從彈跳柱掉下來的球分向兩側擋板，避免直落中央 */
@@ -318,7 +373,18 @@ export const tableConfig = {
   /** 一局的規則與分數（gameRules 讀取） */
   rules: {
     ballsPerGame: 3,
-    scores: { bumper: 100, target: 500, ramp: 1000, skillShot: 500, spinnerPerSpin: 30, lock: 2000 },
+    scores: {
+      bumper: 100,
+      target: 500,
+      ramp: 1000,
+      skillShot: 500,
+      spinnerPerSpin: 30,
+      lock: 2000,
+      slingshot: 150,
+      rollover: 250,
+      rolloverClear: 1500,
+      dropClear: 1500,
+    },
     /** 雙球：從左內回球道（側道）放出第二顆球的位置 */
     multiballRelease: [-22.8, 27] as Vec2,
     /** 三球：另外兩顆依序從這些位置放出（左、右內回球道底） */
@@ -371,7 +437,7 @@ export const tableConfig = {
     /** 加球：本局完成第 atMission 個任務時多給一個球輪（每局最多 maxPerGame 次） */
     extraBall: { atMission: 2, maxPerGame: 1 },
     /** 球輪結算（倍率前）：每次彈跳柱 / 目標 / 高架 / 技巧路線的加分，再乘結算倍率；傾斜時歸零 */
-    endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200, spin: 5, lock: 500 },
+    endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200, spin: 5, lock: 500, slingshot: 25, rollover: 40 },
   },
 
   physics: {
@@ -436,11 +502,110 @@ type Widen<T> = T extends number
   ? number
   : T extends boolean
     ? boolean
-    : T extends string
-      ? string
-      : T extends MissionSpec
-        ? MissionSpec
-        : { readonly [K in keyof T]: Widen<T[K]> };
+    : T extends TablePreset
+      ? TablePreset
+      : T extends string
+        ? string
+        : T extends MissionSpec
+          ? MissionSpec
+          : { readonly [K in keyof T]: Widen<T[K]> };
 export type TableConfig = Widen<typeof tableConfig>;
+
+/** Phase 2（v0.9.0）進化版檯面配置：含 Slingshots、Inlane/Outlane 分道、Drop Targets、ABC Rollover 與 Auto-Plunger */
+export const modernTableConfig: TableConfig = {
+  ...tableConfig,
+  preset: 'modern',
+  targets: {
+    ...tableConfig.targets,
+    dropEnabled: true,
+  },
+  slingshots: {
+    ...tableConfig.slingshots,
+    enabled: true,
+    kickSpeed: 155,
+  },
+  physics: {
+    ...tableConfig.physics,
+    solverIterations: 10,
+  },
+  outlanes: {
+    ...tableConfig.outlanes,
+    enabled: true,
+  },
+  rollovers: {
+    ...tableConfig.rollovers,
+    enabled: true,
+  },
+  autoPlunger: {
+    ...tableConfig.autoPlunger,
+    enabled: true,
+  },
+  ramps: {
+    ...tableConfig.ramps,
+    items: [
+      {
+        ...tableConfig.ramps.items[0],
+        // 回落段由 U 形彎收進 x = -20.1，外牆保留 3.3 cm 全程開放通道，下端安全匯入左 Inlane
+        points: [
+          ...tableConfig.ramps.items[0].points.slice(0, 12),
+          [-14.04, -32.51, 5.8],
+          [-16.55, -33.55, 5.8],
+          [-19.06, -32.51, 5.8],
+          [-20.1, -30, 5.8],
+          [-20.1, -18, 5.6],
+          [-20.1, -4, 5.4],
+          [-20.1, 6, 5.2],
+          [-20.1, 11, 5],
+          [-20.1, 15, 3.4],
+          [-20.1, 19, 1.4],
+          [-20.1, 22, 0.25],
+          [-20.1, 24, 0],
+          [-20.1, 26, -1.6],
+          [-20.1, 28, -4],
+        ] as readonly RampPoint[],
+      },
+      {
+        ...tableConfig.ramps.items[1],
+        // 回落段由 U 形彎收進 x = 14.9，分隔牆保留 3.3 cm 全程開放通道，下端安全匯入右 Inlane
+        points: [
+          ...tableConfig.ramps.items[1].points.slice(0, 12),
+          [9.01, -32.44, 5.8],
+          [11.45, -33.45, 5.8],
+          [13.89, -32.44, 5.8],
+          [14.9, -30, 5.8],
+          [14.9, -18, 5.6],
+          [14.9, -4, 5.4],
+          [14.9, 6, 5.2],
+          [14.9, 11, 5],
+          [14.9, 15, 3.4],
+          [14.9, 19, 1.4],
+          [14.9, 22, 0.25],
+          [14.9, 24, 0],
+          [14.9, 26, -1.6],
+          [14.9, 28, -4],
+        ] as readonly RampPoint[],
+      },
+    ],
+  },
+  rules: {
+    ...tableConfig.rules,
+    multiballRelease: [-20.1, 27] as Vec2,
+    multiballReleases: [
+      [-20.1, 27],
+      [14.9, 27],
+    ] as readonly Vec2[],
+  },
+  dev: {
+    ...tableConfig.dev,
+    feed: {
+      left: [-20.1, 27] as Vec2,
+      right: [14.9, 27] as Vec2,
+    },
+  },
+};
+
+export function getTableConfig(preset: TablePreset): TableConfig {
+  return preset === 'classic' ? tableConfig : modernTableConfig;
+}
 
 export const deg = (d: number): number => (d * Math.PI) / 180;

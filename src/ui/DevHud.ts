@@ -4,6 +4,7 @@
 import type { Game } from '../game/game';
 import type { InputState } from '../input';
 import type { BatchResult } from '../sim/highSpeedBatch';
+import type { TableConfig } from '../tableConfig';
 import { el } from './dom';
 
 export interface DevHudMeta {
@@ -110,7 +111,7 @@ export class DevHud {
     }
   }
 
-  runBatch(onRefresh: () => void, isDevPanel: () => boolean): void {
+  runBatch(onRefresh: () => void, isDevPanel: () => boolean, getCfg?: () => TableConfig): void {
     if (this.batchRunning) return;
     this.batchRunning = true;
     this.batch = null;
@@ -118,7 +119,7 @@ export class DevHud {
     setTimeout(async () => {
       try {
         const { runHighSpeedBatch } = await import('../sim/highSpeedBatch');
-        this.batch = runHighSpeedBatch();
+        this.batch = runHighSpeedBatch(getCfg ? { cfg: getCfg() } : undefined);
         console.info('[high-speed batch]', this.batch);
         (window as unknown as { __lastBatch: BatchResult }).__lastBatch = this.batch;
       } catch (err) {

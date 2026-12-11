@@ -1,7 +1,7 @@
 # Gravity Station 重力航站 — 改版待辦任務清單（TODO）
 
 - **關聯計畫書**：[ROADMAP_PLAN.md](./ROADMAP_PLAN.md)
-- **目前基準版本**：`v0.8.0`（Phase 1 已完成）
+- **目前基準版本**：`v0.9.0`（Phase 2 已完成）
 - **最後更新**：2026-12-11
 
 ## 進度總覽
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | `v0.7.2` | Code Review P0 修復、步長內插、`RuleEvent`、空間立體聲 | 已完成 | `100%` |
 | **Phase 1：`v0.8.0`** | 殘留 Bug 修復、`render/` 與 `ui/` 拆檔、Biome & CI、文件同步 | 已完成 | `10 / 10` |
-| **Phase 2：`v0.9.0`** | Slingshots + 分道、Drop Targets / Rollover、Auto-Plunger、3D 浮動分、BGM、震動 | 待開始 | `0 / 8` |
+| **Phase 2：`v0.9.0`** | 雙檯面熱切換、Slingshots + 分道、Drop Targets / Rollover、Auto-Plunger、3D 浮動分、BGM、震動 | 已完成 | `9 / 9` |
 | **Phase 3：`v1.0.0`** | Attract Mode、鏡頭／畫質檔位、Top 5 排行榜 & 成就、離線 PWA、CI E2E | 待開始 | `0 / 7` |
 
 ### 狀態與優先級圖例
@@ -69,39 +69,44 @@
 ## Phase 2：`v0.9.0` — 經典彈珠檯機構與視聽大躍升
 
 ### 2A. 檯面核心機構擴充
-- [ ] **T09-01 [P1] 設計並實作左右 Slingshots（三角主動彈射器）＋ Inlane / Outlane 分道**
+- [x] **T09-00 [P1] 支援「進化版 v0.9」⇄「經典版 v0.8」雙檯面熱切換與獨立最高分保存**
+  - 檔案：`src/tableConfig.ts`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`、`src/ui/ScoreboardUi.ts`、`src/ui/devBridge.ts`、`src/main.ts`
+  - 內容：保留 `tableConfig` 為經典基準，新增 `modernTableConfig`；於設定彈窗即時切換檯面並先釋放 WebGL 與 Rapier WASM 再重建，獨立記錄雙檯面最高分（舊版 `best` 自動遷移至經典版）並支援 `?table=classic|modern`。
+  - 驗收：`LocalPrefs` 遷移與切換測試通過，Chrome/Edge 熱切換 0 錯誤。
+- [x] **T09-01 [P1] 設計並實作左右 Slingshots（三角主動彈射器）＋ Inlane / Outlane 分道**
   - 檔案：`src/tableConfig.ts`、`src/tableGeometry.ts`、`src/sim/physics.ts`、`src/sim/simulation.ts`、`src/game/rules.ts`、`src/render/`、`src/platform/audio.ts`
-  - 內容：新增 Slingshot 幾何與彈性踢擊邊判定、Inlane/Outlane 分隔牆、事件 `slingshot` 計分與立體聲／火花特效；確認從內回球道及主場落下的球路流暢且不形成死角。
-  - 驗收：新增 Slingshot 彈射與分道物理測試，格點卡球搜尋維持 0 卡死。
-- [ ] **T09-02 [P1] 升級 Drop Targets（可擊倒目標組）或頂部 ABC Rollover + 擋板切燈**
+  - 內容：新增 Slingshot 幾何與彈性踢擊邊感應帶、Inlane/Outlane 分隔牆、高架回落收進 Inlane 與實心前緣 V 形分流斜帽、事件 `slingshot` 計分與立體聲／火花／膠條彈震特效。
+  - 驗收：Slingshot 彈射與分道物理測試通過，全場 738 點卡球搜尋維持 0 卡死。
+- [x] **T09-02 [P1] 升級 Drop Targets（可擊倒目標組）與頂部 ABC Rollover + 擋板切燈**
   - 檔案：`src/tableConfig.ts`、`src/tableGeometry.ts`、`src/sim/physics.ts`、`src/sim/simulation.ts`、`src/game/rules.ts`、`src/render/`
-  - 內容：實作擊中下沉與全組重置的 Drop Target（或頂部 3 通道 Rollover 搭配左右擋板移燈），整合至多球／倍率／任務規則與對應 3D 動畫。
-  - 驗收：驗證下沉後不擋球、重置時不與球重疊嵌入，且規則單元測試完整覆蓋。
-- [ ] **T09-03 [P1] 實作 Auto-Plunger（自動發球器）**
+  - 內容：實作擊中下沉關閉碰撞體與球離場後安全升起重置的 Drop Targets，以及頂部 A/B/C 三通道 Rollover（支援左右擋板即時移燈、全亮結算倍率 +1）。
+  - 驗收：驗證下沉後不擋球、球占據上方時不提前升起嵌入（0 `penetrations`），規則與物理測試完整覆蓋。
+- [x] **T09-03 [P1] 實作 Auto-Plunger（自動發球器）**
   - 檔案：`src/sim/simulation.ts`、`src/game/game.ts`、`src/game/rules.ts`
-  - 內容：球保護救球與鎖球補球時自動以穩定力道將球射入主場，維持對局節奏；新球輪開局仍維持手動蓄力以挑戰技巧路線。
+  - 內容：球保護救球與鎖球補球時自動於 0.7 秒電磁充能後將球射入主場，維持對局節奏；玩家主動蓄力時交回控制，新球輪開局仍維持手動蓄力以挑戰技巧路線。
   - 驗收：驗證自動發球不觸發技巧路線誤判，且不影響現有 M0/M1/M3/M4 測試。
-- [ ] **T09-04 [P0] Phase 2 物理安全回歸驗證（卡球搜尋 ＋ 50 連高速測試）**
+- [x] **T09-04 [P0] Phase 2 物理安全回歸驗證（卡球搜尋 ＋ 50 連高速測試）**
   - 檔案：`tests/m0.test.ts`、`tests/m1.test.ts`、`tests/m5.test.ts`（新增）
-  - 內容：針對新檯面執行全場網格卡球搜尋（0 卡死）、上下層隔離測試（0 `layerHits`）、高速直射測試及 50 連高速批次測試（0 穿透／嵌入／出界）。
+  - 內容：針對新檯面執行全場網格卡球搜尋（738 點 0 卡死）、上下層隔離測試（0 `layerHits`）及 50 連高速批次測試（475 次擋板回擊、0 穿透／嵌入／出界／卡死）。
   - 驗收：全數通過，0 違規。
 
 ### 2B. 視聽與觸覺升級
-- [ ] **T09-05 [P1] 實作 3D 世界座標漂浮分數（World-Space Floating Score）**
-  - 檔案：`src/render/`、`src/ui/`、`src/style.css`
-  - 內容：將彈跳柱、目標、Slingshot、轉輪等碰撞點 3D 座標透過相機投影至螢幕座標，於撞擊點附近顯示短暫上飄小分（遵守 `prefersReducedMotion` 與物件池數量上限）。
-  - 驗收：桌機與手機直向皆準確對齊撞擊點且無明顯 FPS 下降。
-- [ ] **T09-06 [P2] 加入程序化自適應 Synthwave BGM 與滾球底噪**
-  - 檔案：`src/platform/audio.ts`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
-  - 內容：使用 WebAudio 合成輕量太空節拍，依狀態（一般 → 多球 → 重力風暴）動態疊加音軌層，加上依球速變化的微弱滾球濾波白噪，並提供 BGM / SFX 獨立音量設定與持久化。
-  - 驗收：無 AudioContext 環境安全降級；分頁隱藏正確暫停音訊、回到前景恢復。
-- [ ] **T09-07 [P2] 加入手機觸控微震動回饋（Haptics）**
-  - 檔案：`src/platform/haptics.ts`（新增）、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
-  - 內容：透過 `navigator.vibrate` 為擋板、彈跳柱、Slingshot、搖檯、鎖球提供 8–20ms 短震動，設定彈窗新增震動開關（預設開啟、可關閉）。
-  - 驗收：不支援 `vibrate` 的桌機或 iOS 裝置安全無操作、不拋錯。
-- [ ] **T09-08 [P1] `v0.9.0` 完整測試與瀏覽器實測紀錄**
-  - 檔案：`docs/M5_實測紀錄.md`（新增）、`scripts/m5-browser.mjs`（視需要新增）
-  - 內容：跑完 Vitest 全套與瀏覽器雙端（Chrome/Edge 桌機＋手機模擬）驗證，記錄實測結果。
+- [x] **T09-05 [P1] 實作 3D 世界座標漂浮分數（World-Space Floating Score）**
+  - 檔案：`src/render/TableRenderer.ts`、`src/ui/FloatingScoreUi.ts`（新增）、`index.html`、`src/style.css`、`src/main.ts`
+  - 內容：透過相機投影將彈跳柱、目標、Slingshot、ABC Rollover、高架、轉輪與技巧路線的 3D 座標投影至螢幕座標，於物件池內顯示上飄霓虹分數（遵守 `prefersReducedMotion`）。
+  - 驗收：桌機與手機直向實測準確對齊撞擊點且無明顯 FPS 下降。
+- [x] **T09-06 [P2] 加入程序化自適應 Synthwave BGM 與滾球底噪**
+  - 檔案：`src/platform/audio.ts`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`、`src/main.ts`
+  - 內容：使用 WebAudio 合成太空 Synthwave 貝斯與和弦，依一般 → 多球 → 重力風暴動態疊加音軌密度，搭配依球速變化的濾波白噪滾球底噪，並提供音樂音量設定與持久化。
+  - 驗收：無 AudioContext 環境安全降級；暫停與分頁隱藏正確暫停音訊、回到前景恢復。
+- [x] **T09-07 [P2] 加入手機觸控微震動回饋（Haptics）**
+  - 檔案：`src/platform/haptics.ts`（新增）、`src/platform/storage.ts`、`src/ui/AudioBridge.ts`、`src/ui/ModalUi.ts`
+  - 內容：透過 `navigator.vibrate` 為擋板、彈跳柱、Slingshot、目標、搖檯、鎖球與重大事件提供節流短震動，設定彈窗新增震動開關（預設開啟、可關閉）。
+  - 驗收：不支援 `vibrate` 的桌機或無環境 API 時安全無操作、不拋錯。
+- [x] **T09-08 [P1] `v0.9.0` 完整測試與瀏覽器實測紀錄**
+  - 檔案：`docs/M5_實測紀錄.md`（新增）、`scripts/m5-browser.mjs`（新增）、`tests/m5.test.ts`（新增）
+  - 內容：跑完 Vitest 全套（118/118）與 5 套瀏覽器雙端測試（`test:browser` 44/44、`test:m2` 72/72、`test:m3` 28/28、`test:m4` 26/26、`test:m5` 24/24，合計 194 項全部通過），並修復 `m4-browser.mjs` 軟體渲染幀同步等待。
+  - 驗收：全數通過且記錄於實測文件。
 
 ---
 
@@ -138,6 +143,7 @@
 
 ## 歷史基準紀錄（已完成）
 
+- [x] **`v0.9.0`（Phase 2）**：實作雙檯面即時熱切換（進化版 v0.9 ⇄ 經典版 v0.8）與獨立最高分保存、左右三角 Slingshots ＋ Inlane/Outlane 分道、Drop Targets 可擊倒目標組（含球離場安全重置）、頂部 ABC Rollover（含擋板切燈與倍率加成）、Auto-Plunger 自動發球器、3D 世界座標漂浮分數（`FloatingScoreUi`）、程序化自適應 Synthwave BGM 與滾球底噪、行動端 Haptics 震動；通過 Vitest 118/118 與 Chrome/Edge 5 套瀏覽器實測（194 項全部通過，0 console 錯誤）。
 - [x] **`v0.8.0`（Phase 1）**：完成 `render/`（`TableRenderer` 349 行）與 `ui/`（`main.ts` 333 行）模組化拆分、導入 Biome Lint 並整合至 CI、實作 `BannerQueue` 與 `lockLit` 音效、修正超過 400 筆事件違規漏檢、同步光軌內插位置與重用除錯 VBO、工具列按鍵 `blur()`、更新 `README.md` 與建立 `CHANGELOG.md`；通過 Vitest 107/107 與 Chrome/Edge 4 套瀏覽器自動化實測（170 項全部通過）。
 - [x] **`v0.7.2`（`779dc60`）**：鍵盤無障礙與暫停攔截修復、固定步長內插（`FixedStepper.alpha` + `Simulation.renderPrevPos`）、移除未使用 `EventQueue`、強型別 `RuleEvent`、WebAudio 空間立體聲、WebGL Context Restored 重建與 `UnrealBloomPass` 釋放、雙側多球地標、去硬編碼座標、無強制回流橫幅與 DOM dirty-checking、暫停彈窗折疊規則導引（7 測試檔 / 105 項測試全數通過）。
 

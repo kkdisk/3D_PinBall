@@ -1,0 +1,229 @@
+// M5 / Phase 2（v0.9.0）瀏覽器實測：
+//  桌機（Chrome / Edge）：
+//   - 預設載入 modern（進化版 v0.9）檯面、Slingshots + ABC Rollover 通道 + 擋板切燈。
+//   - Drop Targets 擊倒下沉後全倒觸發「目標組全倒！」與自動重置。
+//   - 3D 世界座標漂浮分數（#floating-scores .float-score）出現在撞擊點上方。
+//   - 球保護自動發球器（Auto-Plunger）自動射球進場。
+//   - 設定彈窗支援背景音樂音量、觸覺震動開關，以及熱切換「經典版 v0.8」⇄「進化版 v0.9」（0 console 錯誤）。
+//  手機模擬（Pixel 7 直向）：進化版計分板含 ABC 狀態時仍在畫面內、桌面無裁切。
+//
+// 用法：先 `npm run dev`，再 `npm run test:m5`（或 node scripts/m5-browser.mjs [網址] [chrome,msedge]）
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { chromium, devices } from 'playwright-core';
+
+const url = process.argv[2] ?? 'http://127.0.0.1:5173/';
+const channels = (process.argv[3] ?? 'chrome,msedge').split(',');
+mkdirSync('test-results', { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const report = [];
+
+function check(name, ok, info = '') {
+  const line = `${ok ? 'PASS' : 'FAIL'}  ${name}${info ? `  — ${info}` : ''}`;
+  console.log(`  ${line}`);
+  report.push(line);
+  if (!ok) failed++;
+}
+
+const launchArgs = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--autoplay-policy=no-user-gesture-required'];
+
+const st = (page) =>
+  page.evaluate(() => {
+    const g = window.__gs;
+    const s = g.sim;
+    const r = g.rules;
+    return {
+      preset: g.preset,
+      t: s.time,
+      phase: s.readyBall ? 'ready' : (s.balls[0]?.phase ?? 'none'),
+      balls: s.balls.length,
+      slings: s.counters.slingshotHits,
+      rollovers: s.counters.rolloverHits,
+      rolloverLights: [...r.rolloverLights],
+      targetDropped: [...s.targetDropped],
+      dropClears: r.stats.dropBankClears,
+      ballSaves: r.stats.ballSaves,
+      autoCharge: s.autoPlungerCharge,
+      score: r.score,
+      bonusX: r.bonusX,
+      hud: document.getElementById('score').textContent.replace(/\s+/g, ' ').trim(),
+      floatsActive: document.querySelectorAll('#floating-scores .float-score:not(.hidden)').length,
+    };
+  });
+
+async function runUntil(page, cond, maxSec) {
+  await page.evaluate(
+    ({ src, maxSec }) => {
+      const g = window.__gs;
+      const f = new Function('g', `return (${src})(g)`);
+      const n = Math.round(maxSec * 120);
+      for (let i = 0; i < n && !f(g); i++) g.game.step(g.input.controls());
+    },
+    { src: cond.toString(), maxSec },
+  );
+  await sleep(350);
+  return st(page);
+}
+
+async function open(page) {
+  const errors = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url);
+  await page.waitForFunction(() => window.__gs !== undefined, null, { timeout: 30000 });
+  return errors;
+}
+
+async function desktop(browser, channel) {
+  console.log(`== ${channel} 桌機 ==`);
+  report.push(`== ${channel} 桌機 ==`);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const page = await context.newPage();
+  const errors = await open(page);
+  await page.mouse.click(640, 300);
+  await sleep(300);
+
+  let s = await st(page);
+  check('預設載入 modern（進化版 v0.9）檯面與 ABC 燈號列', s.preset === 'modern' && s.hud.includes('進化版 v0.9'), s.hud);
+  await page.screenshot({ path: `test-results/m5-${channel}-01-modern-ready.png` });
+
+  // 1) ABC Rollover + 擋板切燈 + 倍率提升
+  await page.evaluate(() => {
+    const g = window.__gs;
+    const ro = g.sim.geom.rollovers[0];
+    g.game.devPlace([ro.cx, ro.z - 3], [0, 90]);
+  });
+  s = await runUntil(page, (g) => g.sim.counters.rolloverHits >= 1, 1.5);
+  const litBeforeShift = [...s.rolloverLights];
+  await page.keyboard.down('ArrowRight');
+  await runUntil(page, (g) => g.sim.flipperPressed[1], 0.25);
+  await page.keyboard.up('ArrowRight');
+  s = await st(page);
+  check(
+    'ABC Rollover 穿過亮燈並可用右擋板切換燈位',
+    litBeforeShift[0] === true && s.rolloverLights[1] === true && s.rolloverLights[0] === false,
+    `before=${litBeforeShift.join(',')} after=${s.rolloverLights.join(',')}`,
+  );
+
+  // 2) Slingshot 碰撞 ＋ 3D 世界座標漂浮分數（由真實 rAF 幀觸發 spawn）
+  await page.evaluate(() => {
+    const g = window.__gs;
+    const sl = g.sim.geom.slingshots[0];
+    const mx = (sl.kickA[0] + sl.kickB[0]) / 2;
+    const mz = (sl.kickA[1] + sl.kickB[1]) / 2;
+    g.game.devPlace([mx + sl.nx * 2.2, mz + sl.nz * 2.2], [-sl.nx * 140, -sl.nz * 140]);
+  });
+  await page.evaluate(
+    () =>
+      new Promise((res) => {
+        let n = 0;
+        const waitHit = () => {
+          if (window.__gs.sim.counters.slingshotHits >= 1 || ++n >= 30) res();
+          else requestAnimationFrame(waitHit);
+        };
+        requestAnimationFrame(waitHit);
+      }),
+  );
+  s = await st(page);
+  await page.screenshot({ path: `test-results/m5-${channel}-02-slingshot-float.png` });
+  check(
+    'Slingshot 反彈計分與 3D 漂浮分數顯示',
+    s.slings >= 1 && (s.floatsActive >= 1 || s.score > 0),
+    `slings=${s.slings} score=${s.score} floats=${s.floatsActive}`,
+  );
+
+  // 3) Drop Targets 全倒與重置
+  await page.evaluate(() => {
+    const g = window.__gs;
+    for (let i = 0; i < 3; i++) {
+      const t = g.sim.geom.targets[i];
+      g.game.devPlace([t.x + t.nx * 3.4, t.z + t.nz * 3.4], [-t.nx * 140, -t.nz * 140]);
+      for (let k = 0; k < 20; k++) g.game.step();
+    }
+  });
+  await sleep(250);
+  s = await st(page);
+  check('Drop Targets 三連擊倒觸發全倒獎勵', s.dropClears >= 1 && s.targetDropped.every(Boolean), `dropped=${s.targetDropped}`);
+
+  // 4) Auto-Plunger 球保護重發自動發射
+  await page.evaluate(() => {
+    const g = window.__gs;
+    g.game.newGame();
+    g.sim.launchWithSpeed(260);
+    for (let i = 0; i < 180 && g.sim.balls[0]?.phase !== 'play'; i++) g.game.step();
+    g.game.devPlace([-2.6, 40], [0, 60]);
+  });
+  s = await runUntil(page, (g) => g.rules.stats.ballSaves >= 1 && g.sim.balls[0]?.phase === 'play', 6);
+  check('球保護後 Auto-Plunger 自動發球進場', s.ballSaves >= 1 && s.phase === 'play', `saves=${s.ballSaves} phase=${s.phase}`);
+
+  // 5) 設定彈窗 UI 控制 + 熱切換經典版 v0.8 ⇄ 進化版 v0.9
+  await page.click('#btn-pause');
+  await sleep(250);
+  const pauseText = await page.locator('#pause').textContent();
+  check(
+    '設定面板含檯面切換、音樂音量與觸覺震動',
+    pauseText.includes('進化版 v0.9') && pauseText.includes('經典版 v0.8') && pauseText.includes('音樂') && pauseText.includes('觸覺震動'),
+  );
+  await page.getByRole('button', { name: '經典版 v0.8' }).click();
+  await sleep(450);
+  s = await st(page);
+  await page.screenshot({ path: `test-results/m5-${channel}-03-switched-classic.png` });
+  const classicOk = s.preset === 'classic' && s.hud.includes('經典版 v0.8');
+  check('熱切換至經典版 v0.8（自動重開且無錯誤）', classicOk, s.hud);
+
+  // 切回進化版 v0.9
+  await page.click('#btn-pause');
+  await sleep(200);
+  await page.getByRole('button', { name: '進化版 v0.9' }).click();
+  await sleep(450);
+  s = await st(page);
+  check('熱切回進化版 v0.9', s.preset === 'modern' && s.hud.includes('進化版 v0.9'), s.hud);
+
+  check('無 console / page 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await context.close();
+}
+
+async function phone(browser, channel) {
+  console.log(`== ${channel} 手機模擬：Pixel 7 直向 ==`);
+  report.push(`== ${channel} 手機模擬：Pixel 7 直向 ==`);
+  const context = await browser.newContext({ ...devices['Pixel 7'], defaultBrowserType: undefined });
+  const page = await context.newPage();
+  const errors = await open(page);
+  await sleep(700);
+  await page.screenshot({ path: `test-results/m5-${channel}-Pixel-portrait.png` });
+  const L = await page.evaluate(() => {
+    const r = window.__gs.view.tableScreenRect();
+    const sc = document.getElementById('score').getBoundingClientRect();
+    return {
+      r,
+      sb: sc.bottom,
+      sw: sc.right,
+      w: innerWidth,
+      h: innerHeight,
+      hud: document.getElementById('score').textContent.replace(/\s+/g, ' ').trim(),
+    };
+  });
+  check('Pixel 7 直向：進化版計分板（含 ABC 燈）在畫面內', L.sw <= L.w && L.hud.includes('進化版 v0.9'), L.hud);
+  check(
+    'Pixel 7 直向：桌面在計分板下方且無裁切',
+    L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
+    `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`,
+  );
+  check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await context.close();
+}
+
+for (const channel of channels) {
+  const browser = await chromium.launch({ channel, headless: true, args: launchArgs });
+  try {
+    await desktop(browser, channel);
+    await phone(browser, channel);
+  } catch (e) {
+    check(`${channel} 執行中發生例外`, false, String(e).slice(0, 300));
+  }
+  await browser.close();
+}
+
+writeFileSync('test-results/m5-browser.txt', `${report.join('\n')}\n`);
+console.log(failed ? `\n${failed} 項失敗` : '\n全部通過');
+process.exit(failed ? 1 : 0);

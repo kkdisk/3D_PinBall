@@ -48,6 +48,7 @@ export class TableRenderer {
   private readonly aliveIds = new Set<number>();
   private readonly flashes: TableFlashState;
   private readonly detachFns: (() => void)[] = [];
+  private readonly projVec = new THREE.Vector3();
 
   bloomEnabled = true;
   topReservePx = 0;
@@ -162,6 +163,8 @@ export class TableRenderer {
       bumperFlash: g.bumpers.map(() => 0),
       bumperBounce: g.bumpers.map(() => 0),
       targetFlash: g.targets.map(() => 0),
+      slingshotFlash: g.slingshots.map(() => 0),
+      rolloverFlash: g.rollovers.map(() => 0),
       rampFlash: g.ramps.map(() => 0),
       drainFlash: 0,
       spinnerFlash: 0,
@@ -235,8 +238,26 @@ export class TableRenderer {
       this.flashes.drainFlash = 0.5;
     } else if (e.type === 'spinner') {
       this.flashes.spinnerFlash = 0.3;
+    } else if (e.type === 'slingshot') {
+      if (this.flashes.slingshotFlash[e.index] !== undefined) this.flashes.slingshotFlash[e.index] = 0.16;
+    } else if (e.type === 'rollover') {
+      if (this.flashes.rolloverFlash[e.index] !== undefined) this.flashes.rolloverFlash[e.index] = 0.22;
     }
     this.vfx.onEvent(e, g, this.cfg, this.prefersReducedMotion);
+  }
+
+  /** 將桌面區域 3D 座標投影為容器內的螢幕像素座標（零配置複用 Vector3） */
+  projectToScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.table.updateMatrixWorld();
+    this.projVec.set(x, y, z).applyMatrix4(this.table.matrixWorld).project(this.camera);
+    const visible = this.projVec.z >= -1 && this.projVec.z <= 1;
+    return {
+      x: (this.projVec.x * 0.5 + 0.5) * w,
+      y: (-this.projVec.y * 0.5 + 0.5) * h,
+      visible,
+    };
   }
 
   resize(): void {

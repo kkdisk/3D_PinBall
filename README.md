@@ -1,6 +1,6 @@
-# Gravity Station 重力航站（v0.8.0）
+# Gravity Station 重力航站（v0.9.0）
 
-單人 3D 彈珠檯（固定斜俯視）。已完成 **M0–M4 核心玩法**，並於 **v0.5–v0.8** 持續完成毛玻璃現代化介面、3D 光影質感、空間立體聲、固定步長渲染內插與模組化架構升級。
+單人 3D 彈珠檯（固定斜俯視）。已完成 **M0–M4 核心玩法**、**Phase 1 模組化與工程底座（v0.8.0）**，並於 **Phase 2（v0.9.0）** 完成 **進化版／經典版雙檯面熱切換**、Slingshots + Inlane/Outlane 分道、Drop Targets 可擊倒目標組、頂部 ABC Rollover（含擋板切燈）、Auto-Plunger 自動發球器、3D 世界座標漂浮分數、自適應 Synthwave BGM 與行動端 Haptics 震動。
 
 **線上試玩**：https://kkdisk.github.io/3D_PinBall/ （推到 `main` 後由 GitHub Actions 自動測試、打包、部署）
 
@@ -30,6 +30,13 @@
   - **鎖球與三球**：轉輪轉滿就點亮鎖球燈，打左環形高架鎖住球；鎖滿 2 顆時開始三球，3 顆都在檯上時得分 ×3。
   - **終極模式「重力風暴」**：完成一整輪任務後開始，30 秒內所有得分 ×3，而且全程有球保護。
 
+- **M5（Phase 2 / v0.9.0）**：
+  - **雙檯面切換（`進化版 v0.9` ⇄ `經典版 v0.8`）**：預設為進化版檯面；開啟暫停／設定彈窗（`P` / `Esc` / 右上角 `⏸`）即可即時切換回 `v0.8.0` 經典檯面（兩組檯面各自保存最高分），或使用網址 `?table=classic` 指定。
+  - **Slingshots ＋ Inlane / Outlane 分道**：左右三角彈性彈射器與雙軌分道，高架安全匯入 Inlane。
+  - **Drop Targets ＋ 頂部 ABC Rollover**：可擊倒目標組全倒加分並安全重置；頂部 A/B/C 通道可用左右擋板切燈，集滿提升結算倍率。
+  - **Auto-Plunger 自動發球器**：球保護與鎖球補球後自動電磁發球。
+  - **視聽升級**：3D 世界座標漂浮分數、程序化自適應 Synthwave BGM ＋ 滾球底噪、行動端 Haptics 微震動。
+
 技術：Vite 8 + TypeScript（vanilla）、Three.js 0.187、Rapier 3D（`@dimforge/rapier3d-compat` 0.21，WASM 內嵌，不需額外設定）。
 
 ## 開始
@@ -53,6 +60,7 @@ npm run dev     # http://127.0.0.1:5173/
 網址參數：
 
 - `?dev`：一開始就顯示開發 HUD，並在正式版啟用開發快捷鍵與測試掛勾（`window.__gs`）。
+- `?table=classic` / `?table=modern`：指定載入經典版（`v0.8`）或進化版（`v0.9`）檯面。
 - `?fx=low`：關掉光暈。
 - `?fx=high`：強制開啟光暈。
 
@@ -213,25 +221,27 @@ src/
   sim/highSpeedBatch.ts 可重現的高速批次測試＋確定性擋板機器人
   input.ts              鍵盤＋觸控指標狀態（每個 pointerId 一個區），preventDefault，blur / visibilitychange 清鍵
   platform/touch.ts     觸控：左右半邊擋板、發球鍵、搖檯鈕（pointer capture，可多指）
-  platform/audio.ts     WebAudio 合成音效（含空間立體聲定位、動態壓縮、靜音、節流）
-  platform/storage.ts   localStorage 最高分／音量／光暈／動態偏好（資料壞掉或被封鎖時不當掉）
+  platform/audio.ts     WebAudio 合成音效、自適應 Synthwave BGM 與滾球底噪（含立體聲與靜音）
+  platform/haptics.ts   行動端 navigator.vibrate 觸覺微震動回饋（不支援裝置安全無操作）
+  platform/storage.ts   localStorage 雙檯面最高分／預設檯面／音量／BGM／震動／光暈／動態偏好
   render/
     palette.ts          霓虹太空調色盤常數
     PlayfieldTextures.ts 星雲貼圖與程式化航站檯面貼圖（基礎色、自發光、微粗糙度）
     TableMeshBuilder.ts 檯面 3D 幾何建立與每幀動態物件更新
     VfxSystem.ts        物件池化 VFX（鋼珠光軌、撞擊火花、擴散光環、動態點光源）
     CameraFitter.ts     依視窗比例與安全區自動取景計算
-    TableRenderer.ts    Three.js 主協調器（MSAA Bloom、內插渲染、WebGL Context 恢復與釋放）
+    TableRenderer.ts    Three.js 主協調器（MSAA Bloom、內插渲染、3D 座標投影、Context 恢復）
     scene.ts            相容轉匯出（指向 TableRenderer）
   ui/
     dom.ts              DOM 輔助與視窗佈局同步工具
-    ScoreboardUi.ts     毛玻璃計分板、數值格式化快取與蓄力指示
+    ScoreboardUi.ts     毛玻璃計分板、檯面徽章、ABC 通道燈、數值快取與蓄力指示
+    FloatingScoreUi.ts  3D 世界座標漂浮分數物件池 UI
     BannerQueue.ts      重大事件橫幅排程佇列
-    ModalUi.ts          暫停設定彈窗（含規則導引）、遊戲結束卡片與說明面板
+    ModalUi.ts          暫停設定彈窗（雙檯面切換、BGM／音效、震動、規則導引）、結算卡片與說明
     DevHud.ts           開發 HUD 與高速批次結果面板
-    AudioBridge.ts      模擬／規則事件與空間立體聲音效橋接
+    AudioBridge.ts      模擬／規則事件與空間立體聲／震動回饋橋接
     actionHandler.ts    玩家熱鍵與開發測試動作派發器
-    devBridge.ts        `window.__gs` 開發測試掛勾
+    devBridge.ts        `window.__gs` 開發測試掛勾（含 `switchTable`）
   main.ts               固定步長主迴圈與各模組協調進入點
 docs/
   ROADMAP_PLAN.md       後續改版計畫書（v0.8.0 → v1.0.0）
@@ -241,6 +251,7 @@ scripts/browser-smoke.mjs  用本機 Chrome / Edge 無頭跑的瀏覽器冒煙�
 scripts/m2-browser.mjs     M2 瀏覽器測試：真實按鍵打完一局、最高分與靜音保存、手機模擬兩指觸控
 scripts/m3-browser.mjs     M3 瀏覽器測試：球保護、任務、加球、傾斜、結算、手機狀態列
 scripts/m4-browser.mjs     M4 瀏覽器測試：轉輪、鎖球、三球、重力風暴、手機分數列
+scripts/m5-browser.mjs     M5 瀏覽器測試：Phase 2 新機構、3D 漂浮分數與雙檯面熱切換
 .github/workflows/deploy.yml  推到 main → 型別檢查、單元測試、打包、部署 GitHub Pages
 ```
 
@@ -249,7 +260,7 @@ scripts/m4-browser.mjs     M4 瀏覽器測試：轉輪、鎖球、三球、重�
 ```powershell
 npm run lint            # Biome Lint 與格式檢查
 npm run typecheck       # TypeScript 型別檢查
-npm test                # vitest：107 項（7 個測試檔），約 20 秒，不需瀏覽器
+npm test                # vitest：118 項（8 個測試檔），約 25 秒，不需瀏覽器
 npm run build           # 正式打包（檢查能否打包）
 
 # 瀏覽器冒煙測試：另開一個終端機先跑 npm run dev，再執行
@@ -257,6 +268,7 @@ npm run test:browser    # 預設同時測 chrome 與 msedge，截圖與結果寫
 npm run test:m2         # M2：桌機打完一局＋手機模擬（Pixel 7、iPhone 13），需要數分鐘
 npm run test:m3         # M3：球保護、任務、加球、傾斜、結算（桌機）＋手機狀態列
 npm run test:m4         # M4：轉輪、鎖球、三球、重力風暴（桌機）＋手機分數列
+npm run test:m5         # M5（Phase 2）：Slingshot、Drop Targets、ABC Rollover、Auto-Plunger、漂浮分與雙檯面切換
 
 # 打包後的版本（模擬 GitHub Pages 的子路徑）
 npm run build
@@ -371,4 +383,4 @@ M2 瀏覽器測試（`npm run test:m2`）：
   - 搖檯鈕有效；結束畫面的按鈕點得到。
   - 橫向時整張桌面也在畫面內。
 
-實測紀錄見 [`docs/M4_實測紀錄.md`](docs/M4_實測紀錄.md)（M3 見 [`docs/M3_實測紀錄.md`](docs/M3_實測紀錄.md)，M2 見 [`docs/M2_實測紀錄.md`](docs/M2_實測紀錄.md)，M1 見 [`docs/M1_實測紀錄.md`](docs/M1_實測紀錄.md)，M0 見 [`docs/M0_實測紀錄.md`](docs/M0_實測紀錄.md)）。
+實測紀錄見 [`docs/M5_實測紀錄.md`](docs/M5_實測紀錄.md)（M4 見 [`docs/M4_實測紀錄.md`](docs/M4_實測紀錄.md)，M3 見 [`docs/M3_實測紀錄.md`](docs/M3_實測紀錄.md)，M2 見 [`docs/M2_實測紀錄.md`](docs/M2_實測紀錄.md)，M1 見 [`docs/M1_實測紀錄.md`](docs/M1_實測紀錄.md)，M0 見 [`docs/M0_實測紀錄.md`](docs/M0_實測紀錄.md)）。

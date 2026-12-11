@@ -23,6 +23,12 @@ export const C = {
   drain: 0xff2050,
   release: 0xc070ff,
   plunger: 0x8890b0,
+  autoPlunger: 0x22ffb0,
+  slingshot: 0xff3df0,
+  slingshotHit: 0xffffff,
+  rolloverOff: 0x3a3210,
+  rolloverLit: 0xffd84d,
+  outlane: 0xff4060,
   spinner: 0xc8ff3d,
   wizard: 0xff3df0,
 } as const;

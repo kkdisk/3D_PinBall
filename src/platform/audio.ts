@@ -28,33 +28,63 @@ export type SoundName =
   | 'lock'
   | 'multiball3'
   | 'wizardStart'
-  | 'wizardEnd';
+  | 'wizardEnd'
+  | 'slingshot'
+  | 'rollover'
+  | 'rolloverClear'
+  | 'dropBankClear'
+  | 'autoLaunch';
+
+export type AmbienceIntensity = 'normal' | 'multiball' | 'wizard';
+
+export interface AmbienceState {
+  active: boolean;
+  intensity: AmbienceIntensity;
+  ballSpeed: number;
+}
 
 type Ctx = AudioContext;
 
 export class Sfx {
   muted: boolean;
   private volumeLevel = 1;
+  private bgmVolumeLevel = 0.55;
   private ctx: Ctx | null = null;
   private master: GainNode | null = null;
+  private bgmGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private noise: AudioBuffer | null = null;
+  private rollSrc: AudioBufferSourceNode | null = null;
+  private rollFilter: BiquadFilterNode | null = null;
+  private rollGain: GainNode | null = null;
+  private bgmNextStepAt = -1;
+  private bgmStep = 0;
   private readonly lastAt = new Map<SoundName, number>();
   /** 實際送出的音效次數（測試用；靜音或節流時不算） */
   readonly played: Record<string, number> = {};
 
-  constructor(muted = false, volume = 1) {
+  constructor(muted = false, volume = 1, bgmVolume = 0.55) {
     this.muted = muted;
     this.volumeLevel = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+    this.bgmVolumeLevel = Number.isFinite(bgmVolume) ? Math.min(1, Math.max(0, bgmVolume)) : 0.55;
   }
 
   get volume(): number {
     return this.volumeLevel;
   }
 
+  get bgmVolume(): number {
+    return this.bgmVolumeLevel;
+  }
+
   setVolume(v: number): void {
     this.volumeLevel = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
     if (this.master) this.master.gain.value = 0.35 * this.volumeLevel;
+  }
+
+  setBgmVolume(v: number): void {
+    this.bgmVolumeLevel = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.55;
+    if (this.bgmGain) this.bgmGain.gain.value = 0.22 * this.bgmVolumeLevel;
   }
 
   get state(): string {
@@ -72,6 +102,8 @@ export class Sfx {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.35 * this.volumeLevel;
+      this.bgmGain = this.ctx.createGain();
+      this.bgmGain.gain.value = 0.22 * this.bgmVolumeLevel;
       if (typeof this.ctx.createDynamicsCompressor === 'function') {
         const comp = this.ctx.createDynamicsCompressor();
         comp.threshold.value = -12;
@@ -81,9 +113,11 @@ export class Sfx {
         comp.release.value = 0.15;
         this.compressor = comp;
         this.master.connect(comp);
+        this.bgmGain.connect(comp);
         comp.connect(this.ctx.destination);
       } else {
         this.master.connect(this.ctx.destination);
+        this.bgmGain.connect(this.ctx.destination);
       }
       const len = Math.floor(this.ctx.sampleRate * 0.5);
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -93,6 +127,21 @@ export class Sfx {
         seed = (seed * 1103515245 + 12345) & 0x7fffffff;
         d[i] = (seed / 0x7fffffff) * 2 - 1;
       }
+      // 滾球底噪連續鏈路（靜態建立、動態調整濾波頻率與音量）
+      const rSrc = this.ctx.createBufferSource();
+      rSrc.buffer = this.noise;
+      rSrc.loop = true;
+      const rFilter = this.ctx.createBiquadFilter();
+      rFilter.type = 'bandpass';
+      rFilter.frequency.value = 260;
+      rFilter.Q.value = 1.6;
+      const rGain = this.ctx.createGain();
+      rGain.gain.value = 0;
+      rSrc.connect(rFilter).connect(rGain).connect(this.master);
+      rSrc.start();
+      this.rollSrc = rSrc;
+      this.rollFilter = rFilter;
+      this.rollGain = rGain;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
@@ -101,6 +150,10 @@ export class Sfx {
   }
 
   suspend(): void {
+    this.bgmNextStepAt = -1;
+    if (this.rollGain && this.ctx) {
+      this.rollGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+    }
     if (this.ctx?.state === 'running') {
       void this.ctx.suspend().catch(() => {});
     }
@@ -108,20 +161,35 @@ export class Sfx {
 
   resume(): void {
     if (!this.muted && this.ctx?.state === 'suspended') {
+      this.bgmNextStepAt = -1;
       void this.ctx.resume().catch(() => {});
     }
   }
 
   dispose(): void {
+    try {
+      this.rollSrc?.stop();
+    } catch {
+      // 忽略已停止的節點
+    }
+    this.rollSrc?.disconnect();
+    this.rollFilter?.disconnect();
+    this.rollGain?.disconnect();
     this.master?.disconnect();
+    this.bgmGain?.disconnect();
     this.compressor?.disconnect();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
     }
     this.ctx = null;
     this.master = null;
+    this.bgmGain = null;
     this.compressor = null;
     this.noise = null;
+    this.rollSrc = null;
+    this.rollFilter = null;
+    this.rollGain = null;
+    this.bgmNextStepAt = -1;
     this.lastAt.clear();
   }
 
@@ -224,7 +292,106 @@ export class Sfx {
         this.tone('sawtooth', 160, 60, 0.9, 0.3);
         this.burst(0.3, 300, 0.3);
         break;
+      case 'slingshot':
+        this.tone('triangle', 460, 190, 0.08, 0.42 * k, 0, p);
+        this.burst(0.035, 3200, 0.22 * k, p);
+        break;
+      case 'rollover':
+        this.tone('sine', 988, 1319, 0.09, 0.22, 0, p);
+        break;
+      case 'rolloverClear':
+        this.arp([659, 880, 1175, 1568], 0.06, 'triangle', 0.28);
+        break;
+      case 'dropBankClear':
+        this.arp([523, 659, 988, 1319], 0.065, 'sawtooth', 0.2);
+        break;
+      case 'autoLaunch':
+        this.sweep(0.28, 360, 2100, 0.22, 0.65);
+        this.tone('sine', 520, 880, 0.14, 0.18, 0, 0.65);
+        break;
     }
+  }
+
+  /**
+   * 每幀更新自適應 Synthwave BGM 與鋼珠滾動底噪：
+   * 無 AudioContext、靜音或暫停狀態皆會平滑收斂歸零。
+   */
+  updateAmbience(dt: number, state: AmbienceState): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+
+    // 1) 滾球底噪：速度閾值映射濾波頻率與音量
+    if (this.rollGain && this.rollFilter) {
+      const activeRoll = !this.muted && state.active && state.ballSpeed > 18 && this.volumeLevel > 0;
+      const spdNorm = activeRoll ? Math.min(1, (state.ballSpeed - 18) / 220) : 0;
+      const targetGain = activeRoll ? spdNorm * 0.085 : 0;
+      const targetFreq = 190 + spdNorm * 460;
+      this.rollGain.gain.setTargetAtTime(targetGain, now, 0.05);
+      this.rollFilter.frequency.setTargetAtTime(targetFreq, now, 0.05);
+    }
+
+    // 2) 程序化 Synthwave 節拍（lookahead 140ms）
+    if (this.muted || !state.active || this.bgmVolumeLevel <= 0 || !this.bgmGain || dt <= 0) {
+      this.bgmNextStepAt = -1;
+      return;
+    }
+    const stepDur = state.intensity === 'wizard' ? 0.175 : state.intensity === 'multiball' ? 0.21 : 0.245;
+    if (this.bgmNextStepAt < 0 || this.bgmNextStepAt < now - 0.35) {
+      this.bgmNextStepAt = now + 0.04;
+    }
+    while (this.bgmNextStepAt < now + 0.14) {
+      this.scheduleBgmStep(this.bgmNextStepAt, this.bgmStep, stepDur, state.intensity);
+      this.bgmStep = (this.bgmStep + 1) % 16;
+      this.bgmNextStepAt += stepDur;
+    }
+  }
+
+  private scheduleBgmStep(t0: number, step: number, stepDur: number, intensity: AmbienceIntensity): void {
+    const ctx = this.ctx;
+    const out = this.bgmGain;
+    if (!ctx || !out) return;
+
+    // 16 步循環低音貝斯線 (A minor: A1, F1, G1, E1)
+    const bassRoots = [55, 55, 55, 55, 43.65, 43.65, 43.65, 43.65, 49, 49, 49, 49, 41.2, 41.2, 49, 49];
+    const fBass = bassRoots[step % 16] * (step % 2 === 1 ? 2 : 1);
+    this.bgmTone(t0, 'sawtooth', fBass, stepDur * 0.78, intensity === 'wizard' ? 0.24 : 0.18, 420);
+
+    // 每 4 步鋪一個輕量太空和弦音墊
+    if (step % 4 === 0) {
+      const padFreq = bassRoots[step % 16] * 4;
+      this.bgmTone(t0, 'triangle', padFreq, stepDur * 3.6, 0.09, 900);
+    }
+
+    // 多球或重力風暴時疊加 Synthwave 琶音線
+    if (intensity !== 'normal' && (step % 2 === 0 || intensity === 'wizard')) {
+      const arpNotes = [220, 261.63, 329.63, 392, 440, 392, 329.63, 261.63];
+      const fArp = arpNotes[(step >> 1) % arpNotes.length] * (intensity === 'wizard' ? 2 : 1);
+      this.bgmTone(t0, 'square', fArp, stepDur * 0.65, 0.065, 1600);
+    }
+  }
+
+  private bgmTone(t0: number, type: OscillatorType, freq: number, dur: number, vol: number, cutoff: number): void {
+    const ctx = this.ctx!;
+    const out = this.bgmGain!;
+    const o = ctx.createOscillator();
+    const f = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(cutoff, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(f).connect(g).connect(out);
+    o.onended = () => {
+      o.disconnect();
+      f.disconnect();
+      g.disconnect();
+    };
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
   }
 
   private connectOut(node: AudioNode, pan: number): StereoPannerNode | null {

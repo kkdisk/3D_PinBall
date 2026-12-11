@@ -1,0 +1,298 @@
+/**
+ * M5 / Phase 2（v0.9.0）自動化測試：
+ * 雙檯面設定、Slingshots、Inlane/Outlane 分道、Drop Targets、ABC Rollover、Auto-Plunger、
+ * Synthwave 音場／震動安全降級，以及 T09-04 物理安全回歸（卡球搜尋 + 50 連高速批次）。
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { Game } from '../src/game/game';
+import { Sfx } from '../src/platform/audio';
+import { Haptics } from '../src/platform/haptics';
+import { LocalPrefs, type KeyValueStore } from '../src/platform/storage';
+import { runHighSpeedBatch } from '../src/sim/highSpeedBatch';
+import { initRapier } from '../src/sim/physics';
+import { Simulation } from '../src/sim/simulation';
+import { getTableConfig, modernTableConfig as mCfg, tableConfig as cCfg } from '../src/tableConfig';
+import { IDLE, stepFor, violations } from './helpers';
+
+let games: Game[] = [];
+let sims: Simulation[] = [];
+
+const trackGame = (g: Game) => {
+  games.push(g);
+  return g;
+};
+const trackSim = (s: Simulation) => {
+  sims.push(s);
+  return s;
+};
+
+beforeAll(async () => {
+  await initRapier();
+});
+
+afterEach(() => {
+  for (const g of games.splice(0)) g.dispose();
+  for (const s of sims.splice(0)) s.phys.free();
+});
+
+describe('雙檯面設定與本機持久化', () => {
+  it('classic 與 modern 設定互不干擾且可切換', () => {
+    expect(getTableConfig('classic').preset).toBe('classic');
+    expect(getTableConfig('classic').slingshots.enabled).toBe(false);
+    expect(getTableConfig('modern').preset).toBe('modern');
+    expect(getTableConfig('modern').slingshots.enabled).toBe(true);
+    expect(getTableConfig('modern').outlanes.enabled).toBe(true);
+    expect(getTableConfig('modern').rollovers.enabled).toBe(true);
+    expect(getTableConfig('modern').targets.dropEnabled).toBe(true);
+    expect(getTableConfig('modern').autoPlunger.enabled).toBe(true);
+  });
+
+  it('LocalPrefs 支援雙檯面獨立最高分與舊版 best 自動遷移', () => {
+    const store = new Map<string, string>();
+    const kv: KeyValueStore = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+    };
+    kv.setItem('gravity-station.v1', JSON.stringify({ best: 8800, muted: false, volume: 0.8 }));
+    const p1 = new LocalPrefs(kv);
+    expect(p1.tablePreset).toBe('modern');
+    expect(p1.bestFor('classic')).toBe(8800);
+    expect(p1.bestFor('modern')).toBe(0);
+    expect(p1.bgmVolume).toBeCloseTo(0.55, 2);
+    expect(p1.haptics).toBe(true);
+
+    p1.setTablePreset('classic');
+    p1.offerBestFor('modern', 12500);
+    p1.setBgmVolume(0.3);
+    p1.setHaptics(false);
+
+    const p2 = new LocalPrefs(kv);
+    expect(p2.tablePreset).toBe('classic');
+    expect(p2.bestFor('classic')).toBe(8800);
+    expect(p2.bestFor('modern')).toBe(12500);
+    expect(p2.bgmVolume).toBeCloseTo(0.3, 2);
+    expect(p2.haptics).toBe(false);
+  });
+});
+
+describe('T09-01：Slingshots 與 Inlane / Outlane 分道', () => {
+  it('球撞擊 Slingshot 主動斜邊時觸發反彈、計分與 slingshot 事件', () => {
+    const game = trackGame(new Game(mCfg));
+    const sl = game.sim.geom.slingshots[0];
+    const mx = (sl.kickA[0] + sl.kickB[0]) / 2;
+    const mz = (sl.kickA[1] + sl.kickB[1]) / 2;
+    game.devPlace([mx + sl.nx * 3.0, mz + sl.nz * 3.0], [-sl.nx * 90, -sl.nz * 90]);
+    for (let i = 0; i < 60; i++) game.step();
+    expect(game.sim.counters.slingshotHits).toBeGreaterThanOrEqual(1);
+    expect(game.rules.stats.slingshotHits).toBeGreaterThanOrEqual(1);
+    expect(game.rules.score).toBeGreaterThanOrEqual(mCfg.rules.scores.slingshot);
+    expect(violations(game.sim)).toBe(0);
+  });
+
+  it('高架在 modern 檯面回落時安全進入 Inlane，不會掉入 Outlane', () => {
+    for (const side of ['left', 'right'] as const) {
+      const game = trackGame(new Game(mCfg));
+      const sh = mCfg.dev.rampShots[side];
+      game.devPlace(sh.pos, sh.vel);
+      let inlaneCrossX: number | null = null;
+      for (let i = 0; i < 6 * 120 && game.sim.balls.length > 0; i++) {
+        game.step();
+        const b = game.sim.balls[0];
+        if (!b) break;
+        const p = b.body.translation();
+        if (inlaneCrossX === null && p.y < 1.8 && p.z > 24 && p.z < 34) {
+          inlaneCrossX = p.x;
+        }
+      }
+      expect(game.rules.stats.rampCompletions[side]).toBe(1);
+      expect(inlaneCrossX).not.toBeNull();
+      if (side === 'left') {
+        expect(inlaneCrossX!).toBeGreaterThan(mCfg.outlanes.dividerX);
+      } else {
+        const rightDiv = 2 * game.sim.geom.centerX - mCfg.outlanes.dividerX;
+        expect(inlaneCrossX!).toBeLessThan(rightDiv);
+      }
+      expect(violations(game.sim)).toBe(0);
+    }
+  });
+
+  it('Outlane 外側球路直接落入落球口且不卡球', () => {
+    const sim = trackSim(new Simulation(mCfg));
+    const b = sim.placeInPlay({ x: -24.2, y: mCfg.ball.radius, z: 28 }, { x: 0, y: 0, z: 40 });
+    stepFor(sim, 3, IDLE);
+    expect(sim.balls.includes(b)).toBe(false);
+    expect(sim.counters.drains).toBe(1);
+    expect(violations(sim)).toBe(0);
+  });
+});
+
+describe('T09-02：ABC Rollover（含擋板切燈）與 Drop Targets 可擊倒目標組', () => {
+  it('球穿過頂部 A/B/C 通道計分亮燈，按左右擋板可循環切燈，三燈全亮提升倍率', () => {
+    const game = trackGame(new Game(mCfg));
+    const ros = game.sim.geom.rollovers;
+    expect(ros.length).toBe(3);
+
+    // 穿過 A 通道
+    game.devPlace([ros[0].cx, ros[0].z - 3], [0, 90]);
+    for (let i = 0; i < 20; i++) game.step();
+    expect(game.rules.rolloverLights).toEqual([true, false, false]);
+    expect(game.rules.stats.rolloverHits).toBe(1);
+
+    // 按右擋板往右切燈：[true, false, false] -> [false, true, false]
+    game.step({ left: false, right: true, launch: false });
+    expect(game.rules.rolloverLights).toEqual([false, true, false]);
+
+    // 按左擋板往左切回：[false, true, false] -> [true, false, false]
+    game.step({ left: true, right: false, launch: false });
+    expect(game.rules.rolloverLights).toEqual([true, false, false]);
+
+    // 再穿過 B、C 通道觸發全亮結算倍率 +1
+    const bonusBefore = game.rules.bonusX;
+    game.devPlace([ros[1].cx, ros[1].z - 3], [0, 90]);
+    for (let i = 0; i < 20; i++) game.step();
+    game.devPlace([ros[2].cx, ros[2].z - 3], [0, 90]);
+    for (let i = 0; i < 20; i++) game.step();
+
+    expect(game.rules.stats.rolloverClears).toBe(1);
+    expect(game.rules.bonusX).toBe(bonusBefore + 1);
+    expect(game.rules.rolloverLights).toEqual([false, false, false]);
+  });
+
+  it('Drop Targets 擊倒後下沉不再阻擋球體；全倒後延後升起，且球占據上方時不嵌入', () => {
+    const game = trackGame(new Game(mCfg));
+    const ts = game.sim.geom.targets;
+
+    // 依序擊倒第 0 與第 1 顆立靶
+    for (const idx of [0, 1]) {
+      const t = ts[idx];
+      game.devPlace([t.x + t.nx * 3.5, t.z + t.nz * 3.5], [-t.nx * 140, -t.nz * 140]);
+      for (let i = 0; i < 20; i++) game.step();
+      expect(game.sim.targetDropped[idx]).toBe(true);
+    }
+
+    // 確認第 0 顆已關閉碰撞：球從正面直射過去不會被反彈（z 會穿過 t.z）
+    const t0 = ts[0];
+    const passBall = game.sim.placeInPlay({ x: t0.x, y: mCfg.ball.radius, z: t0.z + 3.0 }, { x: 0, y: 0, z: -120 });
+    for (let i = 0; i < 10; i++) game.step();
+    expect(passBall.body.translation().z).toBeLessThan(t0.z - 1.0);
+    expect(violations(game.sim)).toBe(0);
+
+    // 擊倒最後第 2 顆：觸發全倒獎勵；隨後在 t0 上方靜置一顆球擋住升起
+    const t2 = ts[2];
+    game.devPlace([t2.x + t2.nx * 3.5, t2.z + t2.nz * 3.5], [-t2.nx * 140, -t2.nz * 140]);
+    for (let i = 0; i < 20; i++) game.step();
+    expect(game.rules.stats.dropBankClears).toBe(1);
+    expect(game.sim.targetDropped).toEqual([true, true, true]);
+
+    // 在 t0 正上方靜置球體撐過 resetDelay，目標必須繼續保持下沉且 0 嵌入違規
+    game.devPlace([t0.x, t0.z], [0, 0]);
+    for (let i = 0; i < Math.round((mCfg.targets.resetDelay + 0.3) / game.sim.dt); i++) {
+      game.sim.balls[0]?.body.setTranslation({ x: t0.x, y: mCfg.ball.radius, z: t0.z }, true);
+      game.sim.balls[0]?.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      game.step();
+    }
+    expect(game.sim.targetDropped).toEqual([true, true, true]);
+    expect(violations(game.sim)).toBe(0);
+
+    // 移開球後立刻安全重置升起
+    game.sim.removeAllBalls();
+    for (let i = 0; i < 5; i++) game.step();
+    expect(game.sim.targetDropped).toEqual([false, false, false]);
+    expect(violations(game.sim)).toBe(0);
+  });
+});
+
+describe('T09-03：Auto-Plunger 自動發球器', () => {
+  it('球保護重發時自動蓄能並將球擊發進場，且不誤判技巧路線', () => {
+    const game = trackGame(new Game(mCfg));
+    // 先手發開局進入保護期
+    game.sim.launchWithSpeed(260);
+    for (let i = 0; i < 180 && game.sim.balls[0]?.phase !== 'play'; i++) game.step();
+    expect(game.rules.saveActive).toBe(true);
+
+    // 落球觸發球保護
+    game.devPlace([-2.6, 40], [0, 60]);
+    for (let i = 0; i < 360 && game.rules.stats.ballSaves === 0; i++) game.step();
+    expect(game.rules.stats.ballSaves).toBe(1);
+
+    // 等候 serveDelay + autoPlunger.delay 後自動擊發進場
+    let autoLaunched = false;
+    for (let i = 0; i < 600; i++) {
+      game.step();
+      if (game.sim.autoPlungerCharge > 0) autoLaunched = true;
+      if (game.sim.balls[0]?.phase === 'play') break;
+    }
+    expect(autoLaunched).toBe(true);
+    expect(game.sim.balls[0]?.phase).toBe('play');
+    expect(game.rules.stats.skillShots).toBe(0);
+    expect(violations(game.sim)).toBe(0);
+  });
+});
+
+describe('T09-06 / T09-07：音場與觸覺無環境 API 時安全降級', () => {
+  it('無 AudioContext 時 updateAmbience / setBgmVolume 不拋錯；無 vibrate 時 Haptics 安全無操作', () => {
+    const sfx = new Sfx(false, 0.9, 0.5);
+    sfx.setBgmVolume(0.75);
+    expect(sfx.bgmVolume).toBeCloseTo(0.75, 2);
+    expect(() => sfx.updateAmbience(1 / 60, { active: true, intensity: 'wizard', ballSpeed: 180 })).not.toThrow();
+    sfx.play('slingshot');
+    sfx.play('rollover');
+    sfx.play('autoLaunch');
+    sfx.dispose();
+
+    const h = new Haptics(true);
+    expect(h.pulse('flipper')).toBe(false);
+    expect(h.pulse('major')).toBe(false);
+  });
+});
+
+describe('T09-04：modern 檯面物理安全回歸（卡球搜尋 ＋ 50 連高速測試）', () => {
+  it('在 modern 檯面全場放球：任何位置皆不卡死，且 classic 基準配置維持完整', () => {
+    expect(cCfg.preset).toBe('classic');
+    const stuck: string[] = [];
+    let runs = 0;
+    const ol = mCfg.outlanes;
+    for (let z = -48; z <= 40; z += 4) {
+      for (let x = -24; x <= 19; x += 2.5) {
+        // 避開與 Slingshot 內部幾何明顯重疊的區域；交給 sim.step() + violations 篩除起點嵌入
+        for (const vx of [-40, 40]) {
+          const sim = new Simulation(mCfg);
+          const b = sim.placeInPlay({ x, y: mCfg.ball.radius + 0.01, z }, { x: vx, y: 0, z: 0 });
+          sim.step();
+          if (violations(sim)) {
+            sim.phys.free();
+            continue;
+          }
+          runs++;
+          let slow = 0;
+          for (let i = 0; i < 6 * 120; i++) {
+            sim.step();
+            if (!sim.balls.includes(b)) break;
+            const p = b.body.translation();
+            if (p.y > 3) break;
+            slow = sim.ballSpeed(b) < 2 ? slow + 1 : 0;
+            if (slow > 240) {
+              stuck.push(`(${x},${z})→(${p.x.toFixed(1)},${p.z.toFixed(1)})`);
+              break;
+            }
+          }
+          sim.phys.free();
+        }
+      }
+    }
+    console.log(`modern trap search (divX=${ol.dividerX}): ${runs} drops, stuck ${stuck.length} ${stuck.slice(0, 8).join(' ')}`);
+    expect(stuck).toEqual([]);
+  });
+
+  it('modern 檯面連續 50 次固定高速發球：0 穿牆／嵌入／出界／卡死／上下層誤撞', () => {
+    const res = runHighSpeedBatch({ runs: 50, cfg: mCfg });
+    console.log('modern 50-run batch:', res.totals, `ms=${res.ms.toFixed(0)}`);
+    expect(res.passed).toBe(true);
+    expect(res.totals.flipperHits).toBeGreaterThan(100);
+    expect(res.totals.tunnels).toBe(0);
+    expect(res.totals.penetrations).toBe(0);
+    expect(res.totals.escapes).toBe(0);
+    expect(res.totals.stucks).toBe(0);
+    expect(res.totals.layerHits).toBe(0);
+  });
+});

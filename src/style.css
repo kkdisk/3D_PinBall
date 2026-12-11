@@ -254,6 +254,37 @@ body {
   background: rgba(255, 192, 48, 0.1);
   font-weight: 700;
 }
+#score .preset-tag {
+  color: #a6f7ff;
+  border-color: rgba(34, 230, 255, 0.35);
+  background: rgba(34, 230, 255, 0.12);
+  font-weight: 700;
+  font-size: 11px;
+}
+#score .abc-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+#score .abc-lamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+  color: rgba(255, 224, 102, 0.65);
+  border: 1px solid rgba(255, 216, 77, 0.35);
+  background: rgba(58, 50, 16, 0.45);
+}
+#score .abc-lamp.lit {
+  color: #0b1024;
+  border-color: #ffe885;
+  background: #ffd84d;
+  box-shadow: 0 0 8px rgba(255, 216, 77, 0.85);
+}
 #score .save {
   color: #8bffbc;
   border-color: rgba(92, 255, 157, 0.38);
@@ -290,6 +321,41 @@ body {
 }
 #score .wizard .prog-fill {
   background: linear-gradient(90deg, var(--magenta), var(--cyan));
+}
+
+/* ---- 3D 世界座標漂浮分數 ---- */
+#floating-scores {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+.float-score {
+  position: fixed;
+  top: 0;
+  left: 0;
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: 0.4px;
+  will-change: transform, opacity;
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.9),
+    0 0 10px currentColor;
+}
+.float-score.tone-cyan {
+  color: var(--cyan);
+}
+.float-score.tone-amber {
+  color: var(--amber);
+}
+.float-score.tone-magenta {
+  color: var(--magenta);
+}
+.float-score.tone-green {
+  color: var(--green);
 }
 
 /* ---- 獨立浮動加分提示（不撐開計分板） ---- */
@@ -753,6 +819,40 @@ kbd {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+#pause .card,
+#over .card {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.preset-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.05);
+}
+.preset-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #b8c6ef;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.preset-btn.active {
+  background: rgba(34, 230, 255, 0.24);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(34, 230, 255, 0.35);
+}
+.setting-note {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #8fa4d8;
 }
 .toggle-btn.active {
   border-color: rgba(34, 230, 255, 0.7);

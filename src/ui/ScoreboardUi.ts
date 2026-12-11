@@ -44,9 +44,13 @@ export class ScoreboardUi {
   private readonly statusSaveSpan: HTMLElement;
   private readonly statusWarnSpan: HTMLElement;
   private readonly statusComboSpan: HTMLElement;
+  private readonly statusPresetSpan: HTMLElement;
+  private readonly statusAbcGroup: HTMLElement;
+  private readonly abcLampEls: HTMLElement[];
+  private readonly gaugeSweetEl: HTMLElement;
   private readonly gaugeFillEl: HTMLElement;
-  private readonly sweetMin: number;
-  private readonly sweetMax: number;
+  private sweetMin: number;
+  private sweetMax: number;
 
   private displayScore = 0;
   private prevTargetScore = 0;
@@ -57,17 +61,17 @@ export class ScoreboardUi {
 
   constructor(
     private readonly refs: ScoreboardRefs,
-    private readonly cfg: TableConfig,
+    private cfg: TableConfig,
   ) {
     const [skLo, skHi] = cfg.skillShot.speedHint;
     const pCfg = cfg.plunger;
     this.sweetMin = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
     this.sweetMax = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
 
-    const gaugeSweetEl = refs.chargeGaugeEl.querySelector<HTMLElement>('.gauge-sweet')!;
+    this.gaugeSweetEl = refs.chargeGaugeEl.querySelector<HTMLElement>('.gauge-sweet')!;
     this.gaugeFillEl = refs.chargeGaugeEl.querySelector<HTMLElement>('.gauge-fill')!;
-    gaugeSweetEl.style.bottom = `${(this.sweetMin * 100).toFixed(1)}%`;
-    gaugeSweetEl.style.height = `${((this.sweetMax - this.sweetMin) * 100).toFixed(1)}%`;
+    this.gaugeSweetEl.style.bottom = `${(this.sweetMin * 100).toFixed(1)}%`;
+    this.gaugeSweetEl.style.height = `${((this.sweetMax - this.sweetMin) * 100).toFixed(1)}%`;
 
     this.scorePtsEl = el('div', 'pts', ['0']);
     this.scoreBallSpan = el('span');
@@ -98,8 +102,13 @@ export class ScoreboardUi {
     this.statusSaveSpan = el('span', 'pill save hidden', [this.statusSaveText, el('span', 'prog-track', [this.statusSaveFill])]);
     this.statusWarnSpan = el('span', 'pill warn hidden');
     this.statusComboSpan = el('span', 'pill combo hidden');
+    this.statusPresetSpan = el('span', 'pill preset-tag');
+    this.abcLampEls = cfg.rollovers.labels.map((lbl) => el('span', 'abc-lamp', [lbl]));
+    this.statusAbcGroup = el('span', 'pill abc-group', [...this.abcLampEls]);
 
     this.scoreStatusEl = el('div', 'row status', [
+      this.statusPresetSpan,
+      this.statusAbcGroup,
       this.statusWizardSpan,
       this.statusTiltSpan,
       this.statusMissionSpan,
@@ -109,6 +118,20 @@ export class ScoreboardUi {
       this.statusComboSpan,
     ]);
     refs.scoreEl.replaceChildren(this.scorePtsEl, scoreRowEl, this.scoreStatusEl);
+    this.setConfig(cfg);
+  }
+
+  setConfig(cfg: TableConfig): void {
+    this.cfg = cfg;
+    const [skLo, skHi] = cfg.skillShot.speedHint;
+    const pCfg = cfg.plunger;
+    this.sweetMin = Math.max(0, (skLo - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    this.sweetMax = Math.min(1, (skHi - pCfg.minSpeed) / (pCfg.maxSpeed - pCfg.minSpeed));
+    this.gaugeSweetEl.style.bottom = `${(this.sweetMin * 100).toFixed(1)}%`;
+    this.gaugeSweetEl.style.height = `${((this.sweetMax - this.sweetMin) * 100).toFixed(1)}%`;
+    this.lastRenderedBest = null;
+    setText(this.statusPresetSpan, cfg.preset === 'modern' ? '進化版 v0.9' : '經典版 v0.8');
+    this.statusAbcGroup.classList.toggle('hidden', !cfg.rollovers.enabled);
   }
 
   resetForNewGame(): void {
@@ -187,6 +210,12 @@ export class ScoreboardUi {
       setText(this.statusTiltSpan, tilt ? 'TILT 傾斜 — 擋板鎖住，等球落下' : '');
       this.statusMissionSpan.classList.toggle('hidden', !normal);
       this.statusBonusSpan.classList.toggle('hidden', !normal);
+      this.statusAbcGroup.classList.toggle('hidden', !normal || !this.cfg.rollovers.enabled);
+      if (this.cfg.rollovers.enabled) {
+        for (let i = 0; i < this.abcLampEls.length; i++) {
+          this.abcLampEls[i].classList.toggle('lit', !!r.rolloverLights[i]);
+        }
+      }
       this.statusSaveSpan.classList.toggle('hidden', !normal || !r.saveActive);
       this.statusWarnSpan.classList.toggle('hidden', !normal || r.tiltWarnings <= 0);
       this.statusComboSpan.classList.toggle('hidden', !normal || r.combo < 2);

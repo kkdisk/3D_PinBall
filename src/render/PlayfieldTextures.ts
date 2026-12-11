@@ -200,6 +200,52 @@ export function buildPlayfieldTextures(w: number, l: number, g: TableGeometry, c
   }
   eCtx.globalAlpha = 1;
 
+  // Phase 2 (modern) Outlane 警戒斜紋與頂部 A/B/C 通道標籤光環
+  if (cfg.outlanes.enabled) {
+    const ol = cfg.outlanes;
+    const drawOutlaneStrip = (x0Cm: number, x1Cm: number) => {
+      const [sx0, sy0] = toPx(x0Cm, ol.dividerTopZ + 3);
+      const [sx1, sy1] = toPx(x1Cm, cfg.drain.lineZ - 1);
+      eCtx.save();
+      eCtx.beginPath();
+      eCtx.rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+      eCtx.clip();
+      eCtx.strokeStyle = '#ff4060';
+      eCtx.globalAlpha = 0.32;
+      eCtx.lineWidth = 3;
+      for (let yy = sy0 - 40; yy < sy1 + 40; yy += 14) {
+        eCtx.beginPath();
+        eCtx.moveTo(sx0, yy);
+        eCtx.lineTo(sx1, yy + 18);
+        eCtx.stroke();
+      }
+      eCtx.restore();
+    };
+    drawOutlaneStrip(-g.halfW + 0.4, ol.dividerX - ol.thickness / 2);
+    const rxDiv = 2 * g.centerX - ol.dividerX;
+    drawOutlaneStrip(rxDiv + ol.thickness / 2, g.playfieldRightX - 0.4);
+  }
+
+  if (cfg.rollovers.enabled) {
+    eCtx.save();
+    eCtx.font = `700 ${Math.round(2.1 * px)}px system-ui, sans-serif`;
+    eCtx.textAlign = 'center';
+    eCtx.textBaseline = 'middle';
+    for (const ro of g.rollovers) {
+      const [rx, ry] = toPx(ro.cx, ro.z);
+      eCtx.strokeStyle = '#ffd84d';
+      eCtx.globalAlpha = 0.42;
+      eCtx.lineWidth = 2;
+      eCtx.beginPath();
+      eCtx.arc(rx, ry, 1.3 * px, 0, Math.PI * 2);
+      eCtx.stroke();
+      eCtx.fillStyle = '#ffd84d';
+      eCtx.globalAlpha = 0.65;
+      eCtx.fillText(ro.label, rx, ry + 1);
+    }
+    eCtx.restore();
+  }
+
   const map = new THREE.CanvasTexture(baseCv);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;

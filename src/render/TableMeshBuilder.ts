@@ -19,6 +19,12 @@ export interface TableParts {
   bumperGroups: THREE.Group[];
   bumperRings: THREE.MeshBasicMaterial[];
   targetMats: THREE.MeshStandardMaterial[];
+  targetMeshes: THREE.Mesh[];
+  targetGuardMeshes: THREE.Mesh[];
+  targetDropY: number[];
+  slingshotStrips: { mesh: THREE.Mesh; baseX: number; baseZ: number; nx: number; nz: number }[];
+  slingshotMats: THREE.MeshBasicMaterial[];
+  rolloverMats: THREE.MeshBasicMaterial[];
   rampMats: THREE.MeshStandardMaterial[];
   rampEdges: THREE.LineBasicMaterial[];
   rampTubeMats: THREE.MeshStandardMaterial[];
@@ -237,7 +243,19 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
   // 牆：暗色牆體＋立體實心發光霓虹管
   const bodyMat = new THREE.MeshStandardMaterial({ color: C.wallBody, roughness: 0.5, metalness: 0.4 });
   const glowOf = (k: WallKind) =>
-    k === 'outer' || k === 'arc' ? C.outer : k === 'guide' ? C.guide : k === 'skill' ? C.skill : k === 'gate' ? C.gate : C.lane;
+    k === 'outer' || k === 'arc'
+      ? C.outer
+      : k === 'guide'
+        ? C.guide
+        : k === 'skill'
+          ? C.skill
+          : k === 'gate'
+            ? C.gate
+            : k === 'outlane'
+              ? C.flipperGlow
+              : k === 'rollover'
+                ? C.rolloverLit
+                : C.lane;
   const glowMats = new Map<number, THREE.LineBasicMaterial>();
   const glowMat = (c: number) => {
     let m = glowMats.get(c);
@@ -327,9 +345,12 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     bumperRings.push(ringMat);
   }
 
-  // 目標：亮燈＝琥珀色強發光；命中閃白
+  // 目標：亮燈＝琥珀色強發光；命中閃白；Drop Targets 開啟時支援沉降動畫
   const guardMat = new THREE.MeshStandardMaterial({ color: C.wallBody, roughness: 0.5, metalness: 0.4 });
   const targetMats: THREE.MeshStandardMaterial[] = [];
+  const targetMeshes: THREE.Mesh[] = [];
+  const targetGuardMeshes: THREE.Mesh[] = [];
+  const targetDropY: number[] = [];
   for (const t of g.targets) {
     const mat = new THREE.MeshStandardMaterial({
       color: C.targetOff,
@@ -343,9 +364,43 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     m.castShadow = true;
     table.add(m);
     targetMats.push(mat);
+    targetMeshes.push(m);
+    targetDropY.push(0);
     const guard = prism(t.guard, t.height * 0.9, guardMat);
     guard.add(edges(guard.geometry, glowMat(C.lane)));
     table.add(guard);
+    targetGuardMeshes.push(guard);
+  }
+
+  // 左右三角 Slingshots（主體棱柱＋正面彈性發光膠條）
+  const slingshotStrips: TableParts['slingshotStrips'] = [];
+  const slingshotMats: THREE.MeshBasicMaterial[] = [];
+  for (const s of g.slingshots) {
+    const body = prism(s.points, s.height, bodyMat);
+    body.add(edges(body.geometry, glowMat(C.slingshot)));
+    table.add(body);
+
+    const kLen = Math.hypot(s.kickB[0] - s.kickA[0], s.kickB[1] - s.kickA[1]);
+    const sMat = new THREE.MeshBasicMaterial({ color: C.slingshot });
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(kLen, s.height * 0.45, 0.24), sMat);
+    const baseX = (s.kickA[0] + s.kickB[0]) / 2 + s.nx * 0.14;
+    const baseZ = (s.kickA[1] + s.kickB[1]) / 2 + s.nz * 0.14;
+    strip.position.set(baseX, s.height * 0.46, baseZ);
+    strip.rotation.y = segmentYaw(s.kickA, s.kickB);
+    table.add(strip);
+    slingshotStrips.push({ mesh: strip, baseX, baseZ, nx: s.nx, nz: s.nz });
+    slingshotMats.push(sMat);
+  }
+
+  // 頂部 ABC Rollover 通道感應燈盤
+  const rolloverMats: THREE.MeshBasicMaterial[] = [];
+  for (const ro of g.rollovers) {
+    const rMat = new THREE.MeshBasicMaterial({ color: C.rolloverOff, transparent: true, opacity: 0.72 });
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), rMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(ro.cx, 0.04, ro.z);
+    table.add(disc);
+    rolloverMats.push(rMat);
   }
 
   if (g.splitter) table.add(prism(g.splitter.points, g.splitter.height, guardMat));
@@ -533,6 +588,12 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     bumperGroups,
     bumperRings,
     targetMats,
+    targetMeshes,
+    targetGuardMeshes,
+    targetDropY,
+    slingshotStrips,
+    slingshotMats,
+    rolloverMats,
     rampMats,
     rampEdges,
     rampTubeMats,
@@ -555,6 +616,8 @@ export interface TableFlashState {
   bumperFlash: number[];
   bumperBounce: number[];
   targetFlash: number[];
+  slingshotFlash: number[];
+  rolloverFlash: number[];
   rampFlash: number[];
   drainFlash: number;
   spinnerFlash: number;
@@ -592,11 +655,28 @@ export function updateTableVisuals(
   });
   parts.targetMats.forEach((mat, i) => {
     flashes.targetFlash[i] = Math.max(0, flashes.targetFlash[i] - frameDt);
+    const dropped = cfg.targets.dropEnabled && !!sim.targetDropped[i];
+    const tSpec = sim.geom.targets[i];
+    const wantDrop = dropped && tSpec ? -(tSpec.height - 0.14) : 0;
+    const curDrop = parts.targetDropY[i] ?? 0;
+    const nextDrop = reduce || frameDt <= 0 ? wantDrop : curDrop + (wantDrop - curDrop) * Math.min(1, frameDt * 22);
+    parts.targetDropY[i] = nextDrop;
+    if (tSpec && parts.targetMeshes[i]) {
+      parts.targetMeshes[i].position.y = tSpec.height / 2 + nextDrop;
+    }
+    if (parts.targetGuardMeshes[i]) {
+      parts.targetGuardMeshes[i].position.y = nextDrop;
+    }
+
     const lit = rules.lights[i];
     if (!reduce && flashes.targetFlash[i] > 0) {
       mat.color.setHex(C.targetHit);
       mat.emissive.setHex(C.targetHit);
       mat.emissiveIntensity = 2;
+    } else if (dropped) {
+      mat.color.setHex(C.targetOff);
+      mat.emissive.setHex(C.targetOffGlow);
+      mat.emissiveIntensity = 0.25;
     } else if (lit) {
       mat.color.setHex(C.targetLit);
       mat.emissive.setHex(C.targetLit);
@@ -605,6 +685,33 @@ export function updateTableVisuals(
       mat.color.setHex(C.targetOff);
       mat.emissive.setHex(C.targetOffGlow);
       mat.emissiveIntensity = 0.6;
+    }
+  });
+
+  parts.slingshotMats.forEach((mat, i) => {
+    flashes.slingshotFlash[i] = Math.max(0, (flashes.slingshotFlash[i] ?? 0) - frameDt);
+    const f = flashes.slingshotFlash[i] / 0.16;
+    mat.color.setHex(!reduce && f > 0 ? C.slingshotHit : C.slingshot);
+    const strip = parts.slingshotStrips[i];
+    if (strip) {
+      const kickOff = !reduce && f > 0 ? Math.sin(f * Math.PI) * 0.45 : 0;
+      strip.mesh.position.x = strip.baseX + strip.nx * kickOff;
+      strip.mesh.position.z = strip.baseZ + strip.nz * kickOff;
+    }
+  });
+
+  parts.rolloverMats.forEach((mat, i) => {
+    flashes.rolloverFlash[i] = Math.max(0, (flashes.rolloverFlash[i] ?? 0) - frameDt);
+    const lit = !!rules.rolloverLights[i];
+    if (!reduce && flashes.rolloverFlash[i] > 0) {
+      mat.color.setHex(0xffffff);
+      mat.opacity = 1;
+    } else if (lit) {
+      mat.color.setHex(C.rolloverLit);
+      mat.opacity = 0.85 + 0.15 * pulse;
+    } else {
+      mat.color.setHex(C.rolloverOff);
+      mat.opacity = 0.5;
     }
   });
   parts.rampMats.forEach((mat, i) => {
@@ -661,7 +768,13 @@ export function updateTableVisuals(
 
   const pull = sim.charge * cfg.plunger.pullbackVisual;
   parts.plunger.position.z = cfg.launchLane.stopperZ + 2 + pull;
-  parts.plungerTipMat.emissiveIntensity = sim.charge * 1.5;
+  if (sim.autoPlungerCharge > 0) {
+    parts.plungerTipMat.emissive.setHex(C.autoPlunger);
+    parts.plungerTipMat.emissiveIntensity = 0.6 + sim.autoPlungerCharge * 1.4;
+  } else {
+    parts.plungerTipMat.emissive.setHex(C.gate);
+    parts.plungerTipMat.emissiveIntensity = sim.charge * 1.5;
+  }
   parts.plungerSpring.scale.z = Math.max(0.35, 1 - sim.charge * 0.58);
   parts.plungerSpring.position.z = parts.plungerSpringZ0 - pull * 0.15;
   parts.skillZoneLedMat.opacity = sim.charge >= parts.sweetMin && sim.charge <= parts.sweetMax && sim.charge > 0 ? 1 : 0.45;

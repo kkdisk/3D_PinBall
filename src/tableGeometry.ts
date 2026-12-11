@@ -5,7 +5,7 @@
 import { buildRamp, type RampGeometry } from './ramps';
 import { deg, tableConfig, type TableConfig, type Vec2 } from './tableConfig';
 
-export type WallKind = 'outer' | 'arc' | 'separator' | 'stopper' | 'gate' | 'guide' | 'lane' | 'cap' | 'skill';
+export type WallKind = 'outer' | 'arc' | 'separator' | 'stopper' | 'gate' | 'guide' | 'lane' | 'cap' | 'skill' | 'outlane' | 'rollover';
 
 export interface WallSegment {
   id: string;
@@ -26,6 +26,27 @@ export interface FlipperSpec {
   tipRadius: number;
   height: number;
   baseY: number;
+}
+
+export interface SlingshotSpec {
+  side: 'left' | 'right';
+  points: [Vec2, Vec2, Vec2];
+  /** 主動彈射斜邊兩端點 */
+  kickA: Vec2;
+  kickB: Vec2;
+  /** 指向主場的單位外法線 */
+  nx: number;
+  nz: number;
+  height: number;
+}
+
+export interface RolloverSpec {
+  index: number;
+  label: string;
+  a: Vec2;
+  b: Vec2;
+  cx: number;
+  z: number;
 }
 
 export interface TableGeometry {
@@ -55,6 +76,10 @@ export interface TableGeometry {
   /** 分流塊（三角柱）XZ 頂點，null = 不啟用 */
   splitter: { points: Vec2[]; height: number } | null;
   ramps: RampGeometry[];
+  /** 左右三角 Slingshot 幾何 */
+  slingshots: SlingshotSpec[];
+  /** 頂部 Rollover 感應通道 */
+  rollovers: RolloverSpec[];
   /** 技巧球道底端的判定線（球由上往下穿過） */
   skillGate: { a: Vec2; b: Vec2 };
 }
@@ -114,32 +139,95 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
   add('separator', 'separator', [separatorX, lane.separatorTopZ], [separatorX, halfL], lane.separatorThickness, lane.separatorHeight);
   add('stopper', 'stopper', [playfieldRightX + lane.separatorThickness, lane.stopperZ], [halfW, lane.stopperZ], lane.stopperThickness);
 
-  // 導向護欄
+  // 導向護欄與側道：modern 啟用 Inlane / Outlane 分道，classic 維持單層導流 + 封閉內回球道
   const g = cfg.guides;
-  add('guide-left', 'guide', g.left.from, g.left.to, g.thickness, wh * 0.7);
-  add('guide-right', 'guide', mirrorX(centerX, g.left.from), mirrorX(centerX, g.left.to), g.thickness, wh * 0.7);
+  if (cfg.outlanes.enabled) {
+    const ol = cfg.outlanes;
+    add('outlane-left-div', 'outlane', [ol.dividerX, ol.dividerTopZ], [ol.dividerX, ol.dividerBottomZ], ol.thickness, ol.height);
+    add('outlane-left-guide', 'outlane', [ol.dividerX, ol.dividerBottomZ], ol.guideTo, ol.thickness, ol.height);
+    const rTop = mirrorX(centerX, [ol.dividerX, ol.dividerTopZ]);
+    const rBot = mirrorX(centerX, [ol.dividerX, ol.dividerBottomZ]);
+    const rTo = mirrorX(centerX, ol.guideTo);
+    add('outlane-right-div', 'outlane', rTop, rBot, ol.thickness, ol.height);
+    add('outlane-right-guide', 'outlane', rBot, rTo, ol.thickness, ol.height);
 
-  // 內回球道：上端由斜擋封住（只能從高架進入），內牆在導向護欄前留出口讓球滾向擋板；斜擋讓沿側牆滾下的球滑回主場
-  const il = cfg.inlanes;
-  const guideZAt = (from: Vec2, to: Vec2, x: number) => from[1] + ((x - from[0]) / (to[0] - from[0])) * (to[1] - from[1]);
-  {
-    const L = il.left;
-    const gz = guideZAt(g.left.from, g.left.to, L.innerX);
-    add('lane-left-wall', 'lane', [L.innerX, L.capInnerZ], [L.innerX, gz - il.exitGap], il.wallThickness, il.wallHeight);
-    add('lane-left-cap', 'cap', [-halfW, L.capOuterZ], [L.innerX + il.wallThickness / 2, L.capInnerZ], il.wallThickness, il.wallHeight);
-    const R = il.right;
-    const rFrom = mirrorX(centerX, g.left.from);
-    const rTo = mirrorX(centerX, g.left.to);
-    const gzr = guideZAt(rFrom, rTo, R.innerX);
-    add('lane-right-wall', 'lane', [R.innerX, R.capInnerZ], [R.innerX, gzr - il.exitGap], il.wallThickness, il.wallHeight);
-    add(
-      'lane-right-cap',
-      'cap',
-      [playfieldRightX, R.capOuterZ],
-      [R.innerX - il.wallThickness / 2, R.capInnerZ],
-      il.wallThickness,
-      il.wallHeight,
-    );
+    // 高架落坡實心起點上方的 V 形分流導角（高度低於薄板底面，導開沿高架投影區落下的下層球）
+    add('ramp-cap-left-l', 'cap', [-20.1, 5.8], [-22.6, 11.4], 0.6, 3.8);
+    add('ramp-cap-left-r', 'cap', [-20.1, 5.8], [-17.6, 11.4], 0.6, 3.8);
+    add('ramp-cap-right-l', 'cap', [14.9, 5.8], [12.4, 11.4], 0.6, 3.8);
+    add('ramp-cap-right-r', 'cap', [14.9, 5.8], [17.4, 11.4], 0.6, 3.8);
+  } else {
+    add('guide-left', 'guide', g.left.from, g.left.to, g.thickness, wh * 0.7);
+    add('guide-right', 'guide', mirrorX(centerX, g.left.from), mirrorX(centerX, g.left.to), g.thickness, wh * 0.7);
+
+    // 內回球道：上端由斜擋封住（只能從高架進入），內牆在導向護欄前留出口讓球滾向擋板；斜擋讓沿側牆滾下的球滑回主場
+    const il = cfg.inlanes;
+    const guideZAt = (from: Vec2, to: Vec2, x: number) => from[1] + ((x - from[0]) / (to[0] - from[0])) * (to[1] - from[1]);
+    {
+      const L = il.left;
+      const gz = guideZAt(g.left.from, g.left.to, L.innerX);
+      add('lane-left-wall', 'lane', [L.innerX, L.capInnerZ], [L.innerX, gz - il.exitGap], il.wallThickness, il.wallHeight);
+      add('lane-left-cap', 'cap', [-halfW, L.capOuterZ], [L.innerX + il.wallThickness / 2, L.capInnerZ], il.wallThickness, il.wallHeight);
+      const R = il.right;
+      const rFrom = mirrorX(centerX, g.left.from);
+      const rTo = mirrorX(centerX, g.left.to);
+      const gzr = guideZAt(rFrom, rTo, R.innerX);
+      add('lane-right-wall', 'lane', [R.innerX, R.capInnerZ], [R.innerX, gzr - il.exitGap], il.wallThickness, il.wallHeight);
+      add(
+        'lane-right-cap',
+        'cap',
+        [playfieldRightX, R.capOuterZ],
+        [R.innerX - il.wallThickness / 2, R.capInnerZ],
+        il.wallThickness,
+        il.wallHeight,
+      );
+    }
+  }
+
+  // 頂部 Rollover 分隔柱
+  const rollovers: RolloverSpec[] = [];
+  if (cfg.rollovers.enabled) {
+    const ro = cfg.rollovers;
+    ro.postsX.forEach((px, idx) => {
+      add(`rollover-post-${idx}`, 'rollover', [px, ro.topZ], [px, ro.bottomZ], ro.postThickness, ro.postHeight);
+    });
+    for (let i = 0; i < ro.postsX.length - 1; i++) {
+      const a: Vec2 = [ro.postsX[i], ro.z];
+      const b: Vec2 = [ro.postsX[i + 1], ro.z];
+      rollovers.push({
+        index: i,
+        label: ro.labels[i] ?? String(i + 1),
+        a,
+        b,
+        cx: (a[0] + b[0]) / 2,
+        z: ro.z,
+      });
+    }
+  }
+
+  // 左右三角 Slingshot 幾何
+  const slingshots: SlingshotSpec[] = [];
+  if (cfg.slingshots.enabled) {
+    const sc = cfg.slingshots;
+    const makeSling = (side: 'left' | 'right', pts: [Vec2, Vec2, Vec2]): SlingshotSpec => {
+      const kickA = pts[0];
+      const kickB = pts[2];
+      const insidePt = pts[1];
+      const dx = kickB[0] - kickA[0];
+      const dz = kickB[1] - kickA[1];
+      const len = Math.hypot(dx, dz) || 1;
+      let nx = dz / len;
+      let nz = -dx / len;
+      // 確保法線朝向三角形外部（與第三頂點方向相反）
+      if ((insidePt[0] - kickA[0]) * nx + (insidePt[1] - kickA[1]) * nz > 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      return { side, points: pts, kickA, kickB, nx, nz, height: sc.height };
+    };
+    const lPts: [Vec2, Vec2, Vec2] = [sc.left[0], sc.left[1], sc.left[2]];
+    const rPts: [Vec2, Vec2, Vec2] = [mirrorX(centerX, sc.left[0]), mirrorX(centerX, sc.left[1]), mirrorX(centerX, sc.left[2])];
+    slingshots.push(makeSling('left', lPts), makeSling('right', rPts));
   }
 
   // 技巧球道：兩根短柱（短牆）之間
@@ -234,6 +322,8 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
         }
       : null,
     ramps: cfg.ramps.items.map((it) => buildRamp(it, cfg.ramps)),
+    slingshots,
+    rollovers,
     skillGate: {
       a: [sk.centerX - sk.gap / 2 - 0.2, sk.bottomZ],
       b: [sk.centerX + sk.gap / 2 + 0.2, sk.bottomZ],

@@ -2,15 +2,21 @@
  * 彈窗與說明介面：暫停與設定（含折疊玩法導引）、遊戲結束結算卡片、操作說明面板。
  */
 import type { GameRules } from '../game/rules';
-import type { TableConfig } from '../tableConfig';
+import type { TableConfig, TablePreset } from '../tableConfig';
 import { el, kbd, setText } from './dom';
 
 export interface ModalCallbacks {
+  getPreset: () => TablePreset;
   getVolume: () => number;
+  getBgmVolume: () => number;
+  getHaptics: () => boolean;
   getBloom: () => boolean;
   getReducedMotion: () => boolean;
   onUnlockAudio: () => void;
+  onPresetChange: (preset: TablePreset) => void;
   onVolumeChange: (v: number) => void;
+  onBgmVolumeChange: (v: number) => void;
+  onHapticsToggle: () => void;
   onBloomToggle: () => void;
   onMotionToggle: () => void;
   onResume: () => void;
@@ -19,10 +25,16 @@ export interface ModalCallbacks {
 }
 
 export class ModalUi {
+  private readonly presetModernBtn: HTMLButtonElement;
+  private readonly presetClassicBtn: HTMLButtonElement;
   private readonly volValueEl: HTMLElement;
   private readonly volInputEl: HTMLInputElement;
+  private readonly bgmValueEl: HTMLElement;
+  private readonly bgmInputEl: HTMLInputElement;
+  private readonly hapticsToggleBtn: HTMLButtonElement;
   private readonly bloomToggleBtn: HTMLButtonElement;
   private readonly motionToggleBtn: HTMLButtonElement;
+  private readonly rulesListEl: HTMLUListElement;
   private readonly pauseResumeBtn: HTMLButtonElement;
 
   private readonly overPtsEl: HTMLElement;
@@ -59,6 +71,17 @@ export class ModalUi {
     const pauseTitleEl = el('div', 'title', ['暫停與設定']);
     pauseTitleEl.id = 'pause-title';
 
+    this.presetModernBtn = el('button', 'preset-btn', ['進化版 v0.9']);
+    this.presetModernBtn.type = 'button';
+    this.presetModernBtn.addEventListener('click', () => cb.onPresetChange('modern'));
+    this.presetClassicBtn = el('button', 'preset-btn', ['經典版 v0.8']);
+    this.presetClassicBtn.type = 'button';
+    this.presetClassicBtn.addEventListener('click', () => cb.onPresetChange('classic'));
+    const presetRow = el('div', 'setting-row', [
+      el('div', undefined, [el('div', undefined, ['檯面版本']), el('div', 'setting-note', ['切換後將重新開局'])]),
+      el('div', 'preset-group', [this.presetModernBtn, this.presetClassicBtn]),
+    ]);
+
     this.volValueEl = el('span', 'dim', [`${Math.round(cb.getVolume() * 100)}%`]);
     this.volInputEl = document.createElement('input');
     this.volInputEl.type = 'range';
@@ -73,7 +96,28 @@ export class ModalUi {
       cb.onVolumeChange(v);
       this.volValueEl.textContent = `${this.volInputEl.value}%`;
     });
-    const volRow = el('div', 'setting-row', [el('span', undefined, ['音量 ', this.volValueEl]), this.volInputEl]);
+    const volRow = el('div', 'setting-row', [el('span', undefined, ['音效 ', this.volValueEl]), this.volInputEl]);
+
+    this.bgmValueEl = el('span', 'dim', [`${Math.round(cb.getBgmVolume() * 100)}%`]);
+    this.bgmInputEl = document.createElement('input');
+    this.bgmInputEl.type = 'range';
+    this.bgmInputEl.min = '0';
+    this.bgmInputEl.max = '100';
+    this.bgmInputEl.step = '1';
+    this.bgmInputEl.value = String(Math.round(cb.getBgmVolume() * 100));
+    this.bgmInputEl.setAttribute('aria-label', '背景音樂音量');
+    this.bgmInputEl.addEventListener('input', () => {
+      cb.onUnlockAudio();
+      const v = Number(this.bgmInputEl.value) / 100;
+      cb.onBgmVolumeChange(v);
+      this.bgmValueEl.textContent = `${this.bgmInputEl.value}%`;
+    });
+    const bgmRow = el('div', 'setting-row', [el('span', undefined, ['音樂 ', this.bgmValueEl]), this.bgmInputEl]);
+
+    this.hapticsToggleBtn = el('button', 'toggle-btn');
+    this.hapticsToggleBtn.type = 'button';
+    this.hapticsToggleBtn.addEventListener('click', () => cb.onHapticsToggle());
+    const hapticsRow = el('div', 'setting-row', [el('span', undefined, ['觸覺震動 (Haptics)']), this.hapticsToggleBtn]);
 
     this.bloomToggleBtn = el('button', 'toggle-btn');
     this.bloomToggleBtn.type = 'button';
@@ -93,24 +137,17 @@ export class ModalUi {
     pauseRestartBtn.type = 'button';
     pauseRestartBtn.addEventListener('click', () => cb.onRestart());
 
-    const rulesGuideEl = el('details', 'rules-guide', [
-      el('summary', undefined, ['玩法與得分規則']),
-      el('ul', undefined, [
-        el('li', undefined, [
-          '操作：桌機用 ← / Z 與 → / / 控擋板、空白鍵蓄力發球、↑ / A / D 搖檯；手機點左／右半邊控擋板，右下角長按發球。',
-        ]),
-        el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
-        el('li', undefined, [
-          '雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。',
-        ]),
-        el('li', undefined, ['任務與重力風暴：依序完成任務提升結算倍率並拿加球；一輪任務全破進入重力風暴 ×3。']),
-      ]),
-    ]);
+    this.rulesListEl = el('ul');
+    const rulesGuideEl = el('details', 'rules-guide', [el('summary', undefined, ['玩法與得分規則']), this.rulesListEl]);
+    this.setConfig(cfg);
 
     pauseEl.replaceChildren(
       el('div', 'card', [
         pauseTitleEl,
+        presetRow,
         volRow,
+        bgmRow,
+        hapticsRow,
         bloomRow,
         motionRow,
         rulesGuideEl,
@@ -251,9 +288,37 @@ export class ModalUi {
     this.btnHelp.setAttribute('aria-expanded', String(open));
   }
 
+  setConfig(cfg: TableConfig): void {
+    const [skLo, skHi] = cfg.skillShot.speedHint;
+    const items = [
+      el('li', undefined, ['操作：桌機用 ← / Z 與 → / / 控擋板、空白鍵蓄力發球、↑ / A / D 搖檯；手機點左／右半邊控擋板，右下角長按發球。']),
+      el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
+      el('li', undefined, ['雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。']),
+      el('li', undefined, ['任務與重力風暴：依序完成任務提升結算倍率並拿加球；一輪任務全破進入重力風暴 ×3。']),
+    ];
+    if (cfg.preset === 'modern') {
+      items.push(el('li', undefined, ['進化版機構：三角 Slingshot 彈射、頂部 A/B/C 通道（擋板切燈）提升倍率、可擊倒目標組與自動發球器。']));
+    }
+    this.rulesListEl.replaceChildren(...items);
+  }
+
   syncPauseUi(): void {
+    const preset = this.cb.getPreset();
+    this.presetModernBtn.classList.toggle('active', preset === 'modern');
+    this.presetClassicBtn.classList.toggle('active', preset === 'classic');
+    this.presetModernBtn.setAttribute('aria-pressed', String(preset === 'modern'));
+    this.presetClassicBtn.setAttribute('aria-pressed', String(preset === 'classic'));
+
     this.volInputEl.value = String(Math.round(this.cb.getVolume() * 100));
     this.volValueEl.textContent = `${this.volInputEl.value}%`;
+    this.bgmInputEl.value = String(Math.round(this.cb.getBgmVolume() * 100));
+    this.bgmValueEl.textContent = `${this.bgmInputEl.value}%`;
+
+    const hap = this.cb.getHaptics();
+    this.hapticsToggleBtn.classList.toggle('active', hap);
+    this.hapticsToggleBtn.setAttribute('aria-pressed', String(hap));
+    this.hapticsToggleBtn.textContent = hap ? '開啟' : '關閉';
+
     const bloom = this.cb.getBloom();
     this.bloomToggleBtn.classList.toggle('active', bloom);
     this.bloomToggleBtn.setAttribute('aria-pressed', String(bloom));

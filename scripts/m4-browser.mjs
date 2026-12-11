@@ -77,7 +77,7 @@ async function runUntil(page, cond, maxSec) {
     },
     { src: cond.toString(), maxSec },
   );
-  await sleep(400); // 讓畫面（分數列、轉片）跟上一幀
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // 讓畫面（分數列、轉片、格線顏色）跟上兩幀
   return st(page);
 }
 async function open(page) {

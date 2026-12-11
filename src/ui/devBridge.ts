@@ -7,38 +7,51 @@ import type { Sfx } from '../platform/audio';
 import type { LocalPrefs } from '../platform/storage';
 import type { TouchUi } from '../platform/touch';
 import type { TableRenderer } from '../render/TableRenderer';
-import type { TableConfig } from '../tableConfig';
+import type { TableConfig, TablePreset } from '../tableConfig';
 
 export interface DevGlobalContext {
-  game: Game;
-  input: InputState;
-  cfg: TableConfig;
-  view: TableRenderer;
-  sfx: Sfx;
-  prefs: LocalPrefs;
-  touch: TouchUi;
-  showTouchUi: () => void;
-  action: (a: DevAction) => void;
+  readonly game: Game;
+  readonly input: InputState;
+  readonly cfg: TableConfig;
+  readonly view: TableRenderer;
+  readonly sfx: Sfx;
+  readonly prefs: LocalPrefs;
+  readonly touch: TouchUi;
+  readonly showTouchUi: () => void;
+  readonly action: (a: DevAction) => void;
+  readonly switchTable: (preset: TablePreset) => void;
 }
 
 export function registerDevGlobal(ctx: DevGlobalContext): void {
   Object.assign(window, {
     __gs: {
-      game: ctx.game,
+      get game() {
+        return ctx.game;
+      },
       get sim() {
         return ctx.game.sim;
       },
-      rules: ctx.game.rules,
+      get rules() {
+        return ctx.game.rules;
+      },
       input: ctx.input,
-      cfg: ctx.cfg,
-      view: ctx.view,
+      get cfg() {
+        return ctx.cfg;
+      },
+      get preset() {
+        return ctx.cfg.preset;
+      },
+      get view() {
+        return ctx.view;
+      },
       sfx: ctx.sfx,
       prefs: ctx.prefs,
       touch: ctx.touch,
       showTouchUi: ctx.showTouchUi,
+      switchTable: ctx.switchTable,
       runBatch: async () => {
         const { runHighSpeedBatch } = await import('../sim/highSpeedBatch');
-        return runHighSpeedBatch();
+        return runHighSpeedBatch({ cfg: ctx.cfg });
       },
       action: ctx.action,
     },

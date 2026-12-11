@@ -3,20 +3,22 @@
  */
 import { Game } from './game/game';
 import { InputState } from './input';
-import { Sfx } from './platform/audio';
+import { Sfx, type AmbienceIntensity } from './platform/audio';
+import { Haptics } from './platform/haptics';
 import { LocalPrefs } from './platform/storage';
 import { attachTouch } from './platform/touch';
 import { TableRenderer } from './render/TableRenderer';
 import { FixedStepper } from './sim/fixedStep';
 import { initRapier } from './sim/physics';
 import type { GameEvent } from './sim/simulation';
-import { tableConfig as cfg } from './tableConfig';
+import { getTableConfig, type TableConfig, type TablePreset } from './tableConfig';
 import { createActionHandler } from './ui/actionHandler';
 import { AudioBridge } from './ui/AudioBridge';
 import { BannerQueue } from './ui/BannerQueue';
 import { registerDevGlobal } from './ui/devBridge';
 import { DevHud } from './ui/DevHud';
 import { bindLayoutSync, createContextLostBanner, requireEl } from './ui/dom';
+import { FloatingScoreUi, type FloatScoreTone } from './ui/FloatingScoreUi';
 import { ModalUi } from './ui/ModalUi';
 import { ScoreboardUi } from './ui/ScoreboardUi';
 
@@ -24,10 +26,14 @@ async function main() {
   await initRapier();
   const params = new URLSearchParams(location.search);
   const devAllowed = import.meta.env.DEV || params.has('dev');
-  const game = new Game(cfg);
   const prefs = new LocalPrefs();
-  game.rules.best = prefs.best;
-  const sfx = new Sfx(prefs.muted, prefs.volume);
+  const qTable = params.get('table');
+  let currentPreset: TablePreset = qTable === 'classic' || qTable === 'modern' ? qTable : prefs.tablePreset;
+  let cfg: TableConfig = getTableConfig(currentPreset);
+  let game = new Game(cfg);
+  game.rules.best = prefs.bestFor(currentPreset);
+  const sfx = new Sfx(prefs.muted, prefs.volume, prefs.bgmVolume);
+  const haptics = new Haptics(prefs.haptics);
 
   const app = requireEl('app');
   const hudEl = requireEl('hud');
@@ -41,27 +47,30 @@ async function main() {
   const touchLaunchBtn = requireEl('touch-launch');
   const loadingEl = document.getElementById('loading');
   const showContextBanner = createContextLostBanner();
+  const fxMode = params.get('fx');
 
-  const view = new TableRenderer(app, game, cfg, {
-    onContextLost: () => showContextBanner(true),
-    onContextRestored: () => showContextBanner(false),
-  });
+  const buildRenderer = (targetGame: Game, targetCfg: TableConfig): TableRenderer => {
+    const r = new TableRenderer(app, targetGame, targetCfg, {
+      onContextLost: () => showContextBanner(true),
+      onContextRestored: () => showContextBanner(false),
+    });
+    if (prefs.reducedMotion !== null) r.setReducedMotionOverride(prefs.reducedMotion);
+    if (fxMode === 'low') r.setBloom(false);
+    else if (fxMode === 'high') r.setBloom(true);
+    else if (prefs.bloom !== null) r.setBloom(prefs.bloom);
+    else if (r.prefersReducedMotion) r.setBloom(false);
+    return r;
+  };
+
+  let view = buildRenderer(game, cfg);
   const input = new InputState(window, document);
 
-  if (prefs.reducedMotion !== null) view.setReducedMotionOverride(prefs.reducedMotion);
   const syncReducedMotionBody = () => document.body.classList.toggle('reduced-motion', view.prefersReducedMotion);
   syncReducedMotionBody();
 
   let devPanel = devAllowed && params.has('dev');
   game.sim.monitorEnabled = devAllowed || devPanel;
   hudEl.classList.toggle('hidden', !devPanel);
-
-  // 畫質：?fx=low / ?fx=high 優先；否則依本機設定，再依偏好減少動態或低幀率自動關
-  const fxMode = params.get('fx');
-  if (fxMode === 'low') view.setBloom(false);
-  else if (fxMode === 'high') view.setBloom(true);
-  else if (prefs.bloom !== null) view.setBloom(prefs.bloom);
-  else if (view.prefersReducedMotion) view.setBloom(false);
 
   let fps = 0;
   let seenClears = 0;
@@ -90,8 +99,8 @@ async function main() {
 
   let lastBestSaveAt = -Infinity;
   const flushBest = () => {
-    if (game.rules.best > prefs.best) {
-      prefs.offerBest(game.rules.best);
+    if (game.rules.best > prefs.bestFor(currentPreset)) {
+      prefs.offerBestFor(currentPreset, game.rules.best);
       lastBestSaveAt = performance.now();
     }
   };
@@ -114,8 +123,9 @@ async function main() {
   };
   setMuted(prefs.muted);
 
-  const audioBridge = new AudioBridge(sfx, cfg);
+  const audioBridge = new AudioBridge(sfx, cfg, haptics);
   const bannerQueue = new BannerQueue(bannerEl, () => view.prefersReducedMotion);
+  const floatingScores = new FloatingScoreUi(requireEl('floating-scores'));
   const scoreboard = new ScoreboardUi(
     {
       scoreEl,
@@ -138,6 +148,7 @@ async function main() {
     audioBridge.reset();
     bestAtGameStart = game.rules.best;
     bannerQueue.clear();
+    floatingScores.clear();
     scoreboard.resetForNewGame();
     sfx.play('start');
   };
@@ -163,10 +174,42 @@ async function main() {
   }
 
   const doNudge = (dir: 'up' | 'left' | 'right') => {
-    if (!paused && game.nudge(dir)) sfx.play('nudge');
+    if (!paused && game.nudge(dir)) {
+      sfx.play('nudge');
+      haptics.pulse('nudge');
+    }
   };
 
   let modals: ModalUi | undefined;
+
+  const switchTable = (nextPreset: TablePreset) => {
+    if (nextPreset === currentPreset) return;
+    flushBest();
+    input.clear();
+    bannerQueue.clear();
+    floatingScores.clear();
+    audioBridge.reset();
+    view.dispose();
+    game.dispose();
+
+    currentPreset = nextPreset;
+    prefs.setTablePreset(nextPreset);
+    cfg = getTableConfig(nextPreset);
+    game = new Game(cfg);
+    game.rules.best = prefs.bestFor(currentPreset);
+    game.sim.monitorEnabled = devAllowed || devPanel;
+    view = buildRenderer(game, cfg);
+
+    audioBridge.setConfig(cfg);
+    scoreboard.setConfig(cfg);
+    scoreboard.resetForNewGame();
+    modals?.setConfig(cfg);
+    modals?.renderHelp(devPanel, devAllowed);
+    modals?.syncPauseUi();
+    bestAtGameStart = game.rules.best;
+    layout();
+    sfx.play('start');
+  };
 
   const touch = attachTouch(
     input,
@@ -192,13 +235,30 @@ async function main() {
   }
 
   modals = new ModalUi(requireEl('pause'), requireEl('over'), requireEl('help'), btnPause, btnHelp, cfg, touch.active, {
+    getPreset: () => currentPreset,
     getVolume: () => sfx.volume,
+    getBgmVolume: () => sfx.bgmVolume,
+    getHaptics: () => haptics.enabled,
     getBloom: () => view.bloomEnabled,
     getReducedMotion: () => view.prefersReducedMotion,
     onUnlockAudio: unlockAudio,
+    onPresetChange: (preset) => {
+      switchTable(preset);
+      setPaused(false);
+    },
     onVolumeChange: (v) => {
       sfx.setVolume(v);
       prefs.setVolume(v);
+    },
+    onBgmVolumeChange: (v) => {
+      sfx.setBgmVolume(v);
+      prefs.setBgmVolume(v);
+    },
+    onHapticsToggle: () => {
+      const next = !haptics.enabled;
+      haptics.enabled = next;
+      prefs.setHaptics(next);
+      modals?.syncPauseUi();
     },
     onBloomToggle: () => {
       const next = !view.bloomEnabled;
@@ -252,13 +312,24 @@ async function main() {
       droppedSeconds: stepper.dropped,
     });
 
-  const runBatch = () => devHud.runBatch(refreshHud, () => devPanel);
+  const runBatch = () =>
+    devHud.runBatch(
+      refreshHud,
+      () => devPanel,
+      () => cfg,
+    );
 
   let lastHudAt = -Infinity;
   const handle = createActionHandler({
-    game,
-    cfg,
-    view,
+    get game() {
+      return game;
+    },
+    get cfg() {
+      return cfg;
+    },
+    get view() {
+      return view;
+    },
     isPaused: () => paused,
     setPaused,
     isDevAllowed: () => devAllowed,
@@ -281,8 +352,76 @@ async function main() {
   });
 
   if (devAllowed) {
-    registerDevGlobal({ game, input, cfg, view, sfx, prefs, touch, showTouchUi, action: handle });
+    registerDevGlobal({
+      get game() {
+        return game;
+      },
+      input,
+      get cfg() {
+        return cfg;
+      },
+      get view() {
+        return view;
+      },
+      sfx,
+      prefs,
+      touch,
+      showTouchUi,
+      action: handle,
+      switchTable,
+    });
   }
+
+  const spawnFloatingForEvent = (e: GameEvent) => {
+    if (game.rules.state !== 'playing' || game.rules.tilted) return;
+    const g = game.sim.geom;
+    const mult = Math.max(1, game.rules.multiplier(game));
+    const sc = cfg.rules.scores;
+    const emitAt = (wx: number, wy: number, wz: number, base: number, tone: FloatScoreTone) => {
+      const p = view.projectToScreen(wx, wy, wz);
+      if (p.visible) floatingScores.spawn(p.x, p.y, `+${(base * mult).toLocaleString()}`, tone, view.prefersReducedMotion);
+    };
+    switch (e.type) {
+      case 'bumper': {
+        const bp = g.bumpers[e.index];
+        if (bp) emitAt(bp.x, bp.height + 1.5, bp.z, sc.bumper, 'cyan');
+        break;
+      }
+      case 'target': {
+        const t = g.targets[e.index];
+        if (t) emitAt(t.x, t.height + 1.2, t.z, sc.target, 'amber');
+        break;
+      }
+      case 'slingshot': {
+        const sl = g.slingshots[e.index];
+        if (sl) {
+          emitAt((sl.kickA[0] + sl.kickB[0]) / 2, sl.height + 1, (sl.kickA[1] + sl.kickB[1]) / 2, sc.slingshot, 'magenta');
+        }
+        break;
+      }
+      case 'rollover': {
+        const ro = g.rollovers[e.index];
+        if (ro) emitAt(ro.cx, 1.5, ro.z, sc.rollover, 'amber');
+        break;
+      }
+      case 'ramp': {
+        const r = g.ramps.find((x) => x.id === e.ramp);
+        const ex = r?.samples[r.exit.index];
+        if (ex) emitAt(ex.x, ex.y + 2, ex.z, sc.ramp, 'cyan');
+        break;
+      }
+      case 'skillShot': {
+        const sg = g.skillGate;
+        emitAt((sg.a[0] + sg.b[0]) / 2, 2.2, (sg.a[1] + sg.b[1]) / 2, sc.skillShot, 'green');
+        break;
+      }
+      case 'spinner': {
+        const sp = cfg.spinner;
+        emitAt((sp.x0 + sp.x1) / 2, 2.5, sp.z, sc.spinnerPerSpin * e.spins, 'green');
+        break;
+      }
+    }
+  };
 
   const stepper = new FixedStepper(cfg.physics.fixedDt, cfg.physics.maxSubSteps, cfg.physics.maxFrameDelta);
   let last = performance.now();
@@ -319,22 +458,45 @@ async function main() {
       const fresh: (GameEvent & { t: number })[] = [];
       for (let i = 0; i < steps; i++) fresh.push(...game.step(controls));
       const ruleEvents = game.takeRuleEvents();
-      for (const e of fresh) view.onEvent(e);
+      for (const e of fresh) {
+        view.onEvent(e);
+        spawnFloatingForEvent(e);
+      }
 
       const ballLostThisFrame = ruleEvents.some((e) => e.type === 'ballLost' || e.type === 'gameOver');
       audioBridge.playFrame(game.sim, fresh, ruleEvents, (text) => bannerQueue.enqueue(text));
 
-      if (game.rules.best > prefs.best) {
+      if (game.rules.best > prefs.bestFor(currentPreset)) {
         if (game.rules.state === 'gameOver' || ballLostThisFrame || now - lastBestSaveAt >= 200) {
-          prefs.offerBest(game.rules.best);
+          prefs.offerBestFor(currentPreset, game.rules.best);
           lastBestSaveAt = now;
         }
       }
     }
 
+    // 自適應 Synthwave BGM 與鋼珠滾動底噪
+    let maxRollSpeed = 0;
+    if (!paused && game.rules.state === 'playing') {
+      for (const b of game.sim.balls) {
+        if (b.phase !== 'play') continue;
+        const p = b.body.translation();
+        if (p.y > 3.2) continue;
+        const v = b.body.linvel();
+        const spd = Math.hypot(v.x, v.z);
+        if (spd > maxRollSpeed) maxRollSpeed = spd;
+      }
+    }
+    const intensity: AmbienceIntensity = game.rules.wizardActive ? 'wizard' : game.rules.multiball ? 'multiball' : 'normal';
+    sfx.updateAmbience(delta, {
+      active: !paused && game.rules.state === 'playing',
+      intensity,
+      ballSpeed: maxRollSpeed,
+    });
+
     const activeDt = paused ? 0 : delta;
     view.render(activeDt, paused ? 1 : stepper.alpha);
     bannerQueue.update(activeDt);
+    floatingScores.update(activeDt);
     scoreboard.update(activeDt, game, input, touch.active, paused, view.prefersReducedMotion);
     modals?.updateGameOver(game.rules, bestAtGameStart, touch.active, () => {
       if (paused) setPaused(false);

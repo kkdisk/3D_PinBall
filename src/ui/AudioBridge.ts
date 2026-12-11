@@ -3,6 +3,7 @@
  */
 import type { RuleEvent } from '../game/rules';
 import type { Sfx } from '../platform/audio';
+import type { Haptics } from '../platform/haptics';
 import type { GameEvent, Simulation } from '../sim/simulation';
 import type { TableConfig } from '../tableConfig';
 
@@ -11,8 +12,14 @@ export class AudioBridge {
 
   constructor(
     private readonly sfx: Sfx,
-    private readonly cfg: TableConfig,
+    private cfg: TableConfig,
+    private readonly haptics?: Haptics,
   ) {}
+
+  setConfig(cfg: TableConfig): void {
+    this.cfg = cfg;
+    this.reset();
+  }
 
   reset(): void {
     this.prevPressed[0] = false;
@@ -25,6 +32,7 @@ export class AudioBridge {
     for (let i = 0; i < 2; i++) {
       if (sim.flipperPressed[i] && !this.prevPressed[i]) {
         this.sfx.play('flipper', 1, i === 0 ? -0.35 : 0.35);
+        this.haptics?.pulse('flipper');
       }
       this.prevPressed[i] = sim.flipperPressed[i];
     }
@@ -34,11 +42,25 @@ export class AudioBridge {
         case 'bumper': {
           const bp = g.bumpers[e.index];
           this.sfx.play('bumper', 1, bp ? (bp.x / halfW) * 0.7 : 0);
+          this.haptics?.pulse('bumper');
           break;
         }
         case 'target': {
           const t = g.targets[e.index];
           this.sfx.play('target', e.impact / 150, t ? (t.x / halfW) * 0.7 : 0);
+          this.haptics?.pulse('target');
+          break;
+        }
+        case 'slingshot': {
+          const sl = g.slingshots[e.index];
+          const sx = sl ? (sl.kickA[0] + sl.kickB[0]) / 2 : 0;
+          this.sfx.play('slingshot', 1, (sx / halfW) * 0.7);
+          this.haptics?.pulse('slingshot');
+          break;
+        }
+        case 'rollover': {
+          const ro = g.rollovers[e.index];
+          this.sfx.play('rollover', 1, ro ? (ro.cx / halfW) * 0.65 : 0);
           break;
         }
         case 'rampEnter':
@@ -68,6 +90,7 @@ export class AudioBridge {
       switch (re.type) {
         case 'multiball':
           this.sfx.play(re.balls === 3 ? 'multiball3' : 'multiball');
+          this.haptics?.pulse('major');
           onBanner(re.banner);
           break;
         case 'lockLit':
@@ -76,6 +99,20 @@ export class AudioBridge {
           break;
         case 'lock':
           this.sfx.play('lock');
+          this.haptics?.pulse('major');
+          break;
+        case 'rolloverClear':
+          this.sfx.play('rolloverClear');
+          this.haptics?.pulse('major');
+          onBanner(re.banner);
+          break;
+        case 'dropBankClear':
+          this.sfx.play('dropBankClear');
+          this.haptics?.pulse('major');
+          onBanner(re.banner);
+          break;
+        case 'autoLaunch':
+          this.sfx.play('autoLaunch');
           break;
         case 'combo':
           this.sfx.play('combo', 1 + 0.15 * (re.combo - 2));
@@ -100,6 +137,7 @@ export class AudioBridge {
           break;
         case 'wizardStart':
           this.sfx.play('wizardStart');
+          this.haptics?.pulse('major');
           onBanner(re.banner);
           break;
         case 'wizardEnd':

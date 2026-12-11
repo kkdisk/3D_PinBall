@@ -19,6 +19,8 @@ export class Game implements RulesHost {
   private pendingReleases = 0;
   /** 多球放球次數（輪流用 multiballReleases 的位置） */
   private releaseCount = 0;
+  private pendingAutoLaunch = false;
+  private autoPlungerTimer = 0;
 
   constructor(cfg: TableConfig = tableConfig) {
     this.sim = new Simulation(cfg);
@@ -44,9 +46,12 @@ export class Game implements RulesHost {
     return this.sim.balls.filter((b) => b.phase === 'play').length;
   }
 
-  scheduleServe(delay: number, armSkill: boolean): void {
+  scheduleServe(delay: number, armSkill: boolean, autoLaunch = false): void {
     this.serveTimer = delay;
     this.sim.skillArmedOnServe = armSkill;
+    this.pendingAutoLaunch = autoLaunch && this.cfg.autoPlunger.enabled;
+    this.autoPlungerTimer = 0;
+    this.sim.autoPlungerCharge = 0;
   }
 
   releaseExtraBall(): void {
@@ -57,7 +62,7 @@ export class Game implements RulesHost {
   lockBall(ball: number, delay: number): void {
     const b = this.sim.balls.find((x) => x.id === ball);
     if (b) this.sim.removeBall(b);
-    this.scheduleServe(delay, false);
+    this.scheduleServe(delay, false, true);
   }
 
   private tryRelease(): void {
@@ -72,10 +77,14 @@ export class Game implements RulesHost {
   /** 新的一局 */
   newGame(): void {
     this.sim.removeAllBalls();
+    this.sim.resetTargets();
     this.rules.reset();
     this.serveTimer = -1;
     this.pendingReleases = 0;
     this.releaseCount = 0;
+    this.pendingAutoLaunch = false;
+    this.autoPlungerTimer = 0;
+    this.sim.autoPlungerCharge = 0;
     this.history = [];
     this.sim.skillArmedOnServe = true;
     this.sim.serveBall();
@@ -84,8 +93,12 @@ export class Game implements RulesHost {
   /** 開發用：把球重設回發射道，不扣球輪、不動分數 */
   devResetBall(): void {
     this.sim.removeAllBalls();
+    this.sim.resetTargets();
     this.pendingReleases = 0;
     this.serveTimer = -1;
+    this.pendingAutoLaunch = false;
+    this.autoPlungerTimer = 0;
+    this.sim.autoPlungerCharge = 0;
     this.rules.multiball = false;
     this.sim.serveBall();
   }
@@ -102,9 +115,16 @@ export class Game implements RulesHost {
   devPlace(pos: readonly [number, number], vel: readonly [number, number]): void {
     this.pendingReleases = 0;
     this.serveTimer = -1;
+    this.pendingAutoLaunch = false;
+    this.autoPlungerTimer = 0;
+    this.sim.autoPlungerCharge = 0;
     this.rules.multiball = false;
     const r = this.cfg.ball.radius;
     this.sim.placeInPlay({ x: pos[0], y: r, z: pos[1] }, { x: vel[0], y: 0, z: vel[1] });
+  }
+
+  dispose(): void {
+    this.sim.phys.free();
   }
 
   /** 開發用：點亮鎖球燈 */
@@ -143,6 +163,26 @@ export class Game implements RulesHost {
         this.serveTimer = -1;
         if (this.rules.state === 'playing') this.sim.serveBall();
       }
+    }
+    if (this.pendingAutoLaunch && this.rules.state === 'playing' && this.sim.readyBall) {
+      if (c.launch || this.sim.charge > 0) {
+        this.pendingAutoLaunch = false;
+        this.autoPlungerTimer = 0;
+        this.sim.autoPlungerCharge = 0;
+      } else {
+        const ap = this.cfg.autoPlunger;
+        this.autoPlungerTimer += this.sim.dt;
+        this.sim.autoPlungerCharge = ap.delay > 0 ? Math.min(1, this.autoPlungerTimer / ap.delay) : 1;
+        if (this.autoPlungerTimer >= ap.delay) {
+          this.pendingAutoLaunch = false;
+          this.autoPlungerTimer = 0;
+          this.sim.autoPlungerCharge = 0;
+          this.sim.launchWithSpeed(ap.speed);
+          this.rules.notifyAutoLaunch();
+        }
+      }
+    } else if (!this.pendingAutoLaunch && this.sim.autoPlungerCharge !== 0) {
+      this.sim.autoPlungerCharge = 0;
     }
     this.rules.tick(this.sim.dt);
     return emitted;

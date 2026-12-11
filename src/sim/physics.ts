@@ -15,7 +15,18 @@ export function initRapier(): Promise<void> {
 
 export type V3 = { x: number; y: number; z: number };
 
-export type ColliderKind = 'floor' | 'glass' | 'wall' | 'gate' | 'bumper' | 'target' | 'flipper' | 'splitter' | 'ramp' | 'ball';
+export type ColliderKind =
+  | 'floor'
+  | 'glass'
+  | 'wall'
+  | 'gate'
+  | 'bumper'
+  | 'target'
+  | 'slingshot'
+  | 'flipper'
+  | 'splitter'
+  | 'ramp'
+  | 'ball';
 
 export interface ColliderInfo {
   kind: ColliderKind;
@@ -33,6 +44,8 @@ export class PhysicsWorld {
   readonly cfg: TableConfig;
   readonly flipperBodies: RAPIER.RigidBody[] = [];
   readonly flipperColliders: RAPIER.Collider[] = [];
+  readonly targetColliders: RAPIER.Collider[] = [];
+  readonly targetGuardColliders: RAPIER.Collider[] = [];
   readonly gateCollider: RAPIER.Collider;
   readonly info = new Map<number, ColliderInfo>();
   private readonly fixed: RAPIER.RigidBody;
@@ -112,9 +125,9 @@ export class PhysicsWorld {
       );
     });
 
-    // 亮燈目標
+    // 亮燈目標（Drop Targets 啟用時可透過 setTargetEnabled 沉降）
     g.targets.forEach((t, i) => {
-      reg(
+      const col = reg(
         this.world.createCollider(
           RAPIER.ColliderDesc.cuboid(t.width / 2, t.height / 2, t.depth / 2)
             .setTranslation(t.x, t.height / 2, t.z)
@@ -125,6 +138,7 @@ export class PhysicsWorld {
         ),
         { kind: 'target', id: `target-${i}`, index: i, layer: 'lower' },
       );
+      this.targetColliders.push(col);
     });
     // 目標背後斜擋（避免從上方掉下來的球卡在目標背面或目標與護欄之間）
     g.targets.forEach((t, i) => {
@@ -132,9 +146,24 @@ export class PhysicsWorld {
       for (const p of t.guard) pts.push(p[0], 0, p[1], p[0], t.height, p[1]);
       const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
       if (!hull) throw new Error(`target ${i} guard hull failed`);
-      reg(this.world.createCollider(hull.setFriction(wm.friction).setRestitution(wm.restitution), fixed), {
+      const col = reg(this.world.createCollider(hull.setFriction(wm.friction).setRestitution(wm.restitution), fixed), {
         kind: 'wall',
         id: `target-guard-${i}`,
+        index: i,
+        layer: 'lower',
+      });
+      this.targetGuardColliders.push(col);
+    });
+
+    // 左右三角 Slingshots
+    g.slingshots.forEach((s, i) => {
+      const pts: number[] = [];
+      for (const p of s.points) pts.push(p[0], 0, p[1], p[0], s.height, p[1]);
+      const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
+      if (!hull) throw new Error(`slingshot ${s.side} hull failed`);
+      reg(this.world.createCollider(hull.setFriction(wm.friction).setRestitution(cfg.slingshots.restitution), fixed), {
+        kind: 'slingshot',
+        id: `slingshot-${s.side}`,
         index: i,
         layer: 'lower',
       });
@@ -232,6 +261,13 @@ export class PhysicsWorld {
     if (this.gateCollider.isEnabled() !== on) this.gateCollider.setEnabled(on);
   }
 
+  setTargetEnabled(index: number, enabled: boolean): void {
+    const tc = this.targetColliders[index];
+    if (tc && tc.isEnabled() !== enabled) tc.setEnabled(enabled);
+    const gc = this.targetGuardColliders[index];
+    if (gc && gc.isEnabled() !== enabled) gc.setEnabled(enabled);
+  }
+
   get gateEnabled(): boolean {
     return this.gateCollider.isEnabled();
   }
@@ -309,6 +345,7 @@ export class PhysicsWorld {
   }
 
   free(): void {
+    this.info.clear();
     this.world.free();
   }
 }

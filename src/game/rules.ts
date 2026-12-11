@@ -12,8 +12,8 @@ export interface RulesHost {
   ballsOnTable(): number;
   /** 在場上且不在發射道的球數 */
   ballsInPlay(): number;
-  /** 安排 delay 秒後送下一顆球到發射道；armSkill = 這顆球可觸發技巧路線 */
-  scheduleServe(delay: number, armSkill: boolean): void;
+  /** 安排 delay 秒後送下一顆球到發射道；armSkill = 這顆球可觸發技巧路線；autoLaunch = 是否由自動發球器擊發 */
+  scheduleServe(delay: number, armSkill: boolean, autoLaunch?: boolean): void;
   /** 由側道放出一顆多球用的球（多次呼叫依序從左、右內回球道放出） */
   releaseExtraBall(): void;
   /** 鎖球：把這顆球從檯上收走，delay 秒後送一顆新球到發射道 */
@@ -37,6 +37,11 @@ export type RuleEvent =
   | { type: 'mission'; label: string; banner: string }
   | { type: 'extraBall'; banner: string }
   | { type: 'ballSave' }
+  | { type: 'slingshot' }
+  | { type: 'rollover'; index: number }
+  | { type: 'rolloverClear'; banner: string }
+  | { type: 'dropBankClear'; banner: string }
+  | { type: 'autoLaunch' }
   | { type: 'tiltWarn'; warnings: number }
   | { type: 'tilt'; banner: string }
   | { type: 'wizardStart'; banner: string }
@@ -51,6 +56,10 @@ export interface RulesStats {
   skillShots: number;
   targetHits: number;
   bumperHits: number;
+  slingshotHits: number;
+  rolloverHits: number;
+  rolloverClears: number;
+  dropBankClears: number;
   ballSaves: number;
   tiltWarnings: number;
   tilts: number;
@@ -75,6 +84,8 @@ interface RoundCounts {
   skillShot: number;
   spin: number;
   lock: number;
+  slingshot: number;
+  rollover: number;
 }
 
 export interface MissionView {
@@ -91,6 +102,8 @@ export class GameRules {
   /** 目前第幾球（1..totalBalls） */
   ball = 1;
   lights: boolean[];
+  rolloverLights: boolean[];
+  rolloverBonusX = 0;
   multiball = false;
   popups: ScorePopup[] = [];
   stats: RulesStats = this.freshStats();
@@ -134,6 +147,7 @@ export class GameRules {
   constructor(cfg: TableConfig = tableConfig) {
     this.cfg = cfg;
     this.lights = cfg.targets.items.map(() => false);
+    this.rolloverLights = cfg.rollovers.labels.map(() => false);
   }
 
   private freshStats(): RulesStats {
@@ -144,6 +158,10 @@ export class GameRules {
       skillShots: 0,
       targetHits: 0,
       bumperHits: 0,
+      slingshotHits: 0,
+      rolloverHits: 0,
+      rolloverClears: 0,
+      dropBankClears: 0,
       ballSaves: 0,
       tiltWarnings: 0,
       tilts: 0,
@@ -160,7 +178,7 @@ export class GameRules {
   }
 
   private static freshRound(): RoundCounts {
-    return { bumper: 0, target: 0, ramp: 0, skillShot: 0, spin: 0, lock: 0 };
+    return { bumper: 0, target: 0, ramp: 0, skillShot: 0, spin: 0, lock: 0, slingshot: 0, rollover: 0 };
   }
 
   get ballsPerGame(): number {
@@ -198,9 +216,9 @@ export class GameRules {
     return this.saveActive ? this.saveUntil - this.time : 0;
   }
 
-  /** 球輪結算倍率：1 + 本局完成的任務數，上限 maxBonusX */
+  /** 球輪結算倍率：1 + 本局完成的任務數 + Rollover 倍率，上限 maxBonusX */
   get bonusX(): number {
-    return Math.min(this.cfg.rules.missions.maxBonusX, 1 + this.missionsDone);
+    return Math.min(this.cfg.rules.missions.maxBonusX, 1 + this.missionsDone + this.rolloverBonusX);
   }
 
   /** 目前這個球輪結算時會加的分數（未乘倍率前）；傾斜時 0 */
@@ -208,7 +226,16 @@ export class GameRules {
     if (this.tilted) return 0;
     const b = this.cfg.rules.endBonus;
     const r = this.round;
-    return r.bumper * b.bumper + r.target * b.target + r.ramp * b.ramp + r.skillShot * b.skillShot + r.spin * b.spin + r.lock * b.lock;
+    return (
+      r.bumper * b.bumper +
+      r.target * b.target +
+      r.ramp * b.ramp +
+      r.skillShot * b.skillShot +
+      r.spin * b.spin +
+      r.lock * b.lock +
+      r.slingshot * b.slingshot +
+      r.rollover * b.rollover
+    );
   }
 
   get mission(): MissionView {
@@ -222,6 +249,8 @@ export class GameRules {
     this.score = 0;
     this.ball = 1;
     this.lights = this.lights.map(() => false);
+    this.rolloverLights = this.rolloverLights.map(() => false);
+    this.rolloverBonusX = 0;
     this.multiball = false;
     this.popups = [];
     this.stats = this.freshStats();
@@ -245,6 +274,11 @@ export class GameRules {
     const out = this.ruleEvents;
     this.ruleEvents = [];
     return out;
+  }
+
+  /** Auto-Plunger 自動擊發時通知表現層 */
+  notifyAutoLaunch(): void {
+    this.emitRule({ type: 'autoLaunch' });
   }
 
   private emitRule(e: RuleEvent): void {
@@ -325,6 +359,48 @@ export class GameRules {
           this.round.target++;
           this.count('target');
         }
+        break;
+      case 'slingshot':
+        this.stats.slingshotHits++;
+        this.award(sc.slingshot, '主動彈射', host);
+        if (live) {
+          this.round.slingshot++;
+          this.emitRule({ type: 'slingshot' });
+        }
+        break;
+      case 'rollover':
+        this.stats.rolloverHits++;
+        this.award(sc.rollover, `通道 ${this.cfg.rollovers.labels[e.index] ?? e.index + 1}`, host);
+        if (live) {
+          this.round.rollover++;
+          this.rolloverLights[e.index] = true;
+          this.emitRule({ type: 'rollover', index: e.index });
+          if (this.rolloverLights.length > 0 && this.rolloverLights.every(Boolean)) {
+            this.stats.rolloverClears++;
+            this.rolloverBonusX++;
+            this.rolloverLights = this.rolloverLights.map(() => false);
+            this.award(sc.rolloverClear, `ABC 全亮！結算 ×${this.bonusX}`, host);
+            this.emitRule({ type: 'rolloverClear', banner: `ABC 全亮！結算 ×${this.bonusX}` });
+          }
+        }
+        break;
+      case 'laneShift':
+        if (live && this.rolloverLights.length > 1) {
+          if (e.dir < 0) {
+            const first = this.rolloverLights[0];
+            for (let i = 0; i < this.rolloverLights.length - 1; i++) this.rolloverLights[i] = this.rolloverLights[i + 1];
+            this.rolloverLights[this.rolloverLights.length - 1] = first;
+          } else {
+            const last = this.rolloverLights[this.rolloverLights.length - 1];
+            for (let i = this.rolloverLights.length - 1; i > 0; i--) this.rolloverLights[i] = this.rolloverLights[i - 1];
+            this.rolloverLights[0] = last;
+          }
+        }
+        break;
+      case 'dropBankClear':
+        this.stats.dropBankClears++;
+        this.award(sc.dropClear, '目標組全倒！', host);
+        if (live) this.emitRule({ type: 'dropBankClear', banner: '目標組全倒！' });
         break;
       case 'skillShot':
         this.stats.skillShots++;
@@ -534,7 +610,7 @@ export class GameRules {
       this.lastRampAt = -1;
       this.popup('球保護！再來一次');
       this.emitRule({ type: 'ballSave' });
-      host.scheduleServe(this.cfg.rules.ballSave.serveDelay, false);
+      host.scheduleServe(this.cfg.rules.ballSave.serveDelay, false, true);
       return;
     }
     // 最後一顆球也落下：球輪結算、扣一個球輪、清掉未完成的燈號
