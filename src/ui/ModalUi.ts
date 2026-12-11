@@ -1,0 +1,305 @@
+/**
+ * 彈窗與說明介面：暫停與設定（含折疊玩法導引）、遊戲結束結算卡片、操作說明面板。
+ */
+import type { GameRules } from '../game/rules';
+import type { TableConfig } from '../tableConfig';
+import { el, kbd, setText } from './dom';
+
+export interface ModalCallbacks {
+  getVolume: () => number;
+  getBloom: () => boolean;
+  getReducedMotion: () => boolean;
+  onUnlockAudio: () => void;
+  onVolumeChange: (v: number) => void;
+  onBloomToggle: () => void;
+  onMotionToggle: () => void;
+  onResume: () => void;
+  onRestart: () => void;
+  onReplay: () => void;
+}
+
+export class ModalUi {
+  private readonly volValueEl: HTMLElement;
+  private readonly volInputEl: HTMLInputElement;
+  private readonly bloomToggleBtn: HTMLButtonElement;
+  private readonly motionToggleBtn: HTMLButtonElement;
+  private readonly pauseResumeBtn: HTMLButtonElement;
+
+  private readonly overPtsEl: HTMLElement;
+  private readonly overRecordEl: HTMLElement;
+  private readonly overBestEl: HTMLElement;
+  private readonly statMissionCell: HTMLElement;
+  private readonly statBonusCell: HTMLElement;
+  private readonly statComboCell: HTMLElement;
+  private readonly statMb3Cell: HTMLElement;
+  private readonly statWizardCell: HTMLElement;
+  private readonly statExtraCell: HTMLElement;
+  private readonly overReplayBtn: HTMLButtonElement;
+
+  private readonly devHelpBlock: HTMLElement;
+  private readonly devHintBlock: HTMLElement;
+
+  private overOpen = false;
+  private overTouchMode: boolean;
+
+  constructor(
+    private readonly pauseEl: HTMLElement,
+    private readonly overEl: HTMLElement,
+    private readonly helpEl: HTMLElement,
+    private readonly btnPause: HTMLButtonElement,
+    private readonly btnHelp: HTMLButtonElement,
+    cfg: TableConfig,
+    touchActive: boolean,
+    private readonly cb: ModalCallbacks,
+  ) {
+    this.overTouchMode = touchActive;
+    const [skLo, skHi] = cfg.skillShot.speedHint;
+
+    // ---- 暫停／設定彈窗 ----
+    const pauseTitleEl = el('div', 'title', ['暫停與設定']);
+    pauseTitleEl.id = 'pause-title';
+
+    this.volValueEl = el('span', 'dim', [`${Math.round(cb.getVolume() * 100)}%`]);
+    this.volInputEl = document.createElement('input');
+    this.volInputEl.type = 'range';
+    this.volInputEl.min = '0';
+    this.volInputEl.max = '100';
+    this.volInputEl.step = '1';
+    this.volInputEl.value = String(Math.round(cb.getVolume() * 100));
+    this.volInputEl.setAttribute('aria-label', '音效音量');
+    this.volInputEl.addEventListener('input', () => {
+      cb.onUnlockAudio();
+      const v = Number(this.volInputEl.value) / 100;
+      cb.onVolumeChange(v);
+      this.volValueEl.textContent = `${this.volInputEl.value}%`;
+    });
+    const volRow = el('div', 'setting-row', [el('span', undefined, ['音量 ', this.volValueEl]), this.volInputEl]);
+
+    this.bloomToggleBtn = el('button', 'toggle-btn');
+    this.bloomToggleBtn.type = 'button';
+    this.bloomToggleBtn.addEventListener('click', () => cb.onBloomToggle());
+    const bloomRow = el('div', 'setting-row', [el('span', undefined, ['霓虹光暈 (Bloom)']), this.bloomToggleBtn]);
+
+    this.motionToggleBtn = el('button', 'toggle-btn');
+    this.motionToggleBtn.type = 'button';
+    this.motionToggleBtn.addEventListener('click', () => cb.onMotionToggle());
+    const motionRow = el('div', 'setting-row', [el('span', undefined, ['簡化動態特效']), this.motionToggleBtn]);
+
+    this.pauseResumeBtn = el('button', 'btn-primary', ['繼續遊戲']);
+    this.pauseResumeBtn.type = 'button';
+    this.pauseResumeBtn.addEventListener('click', () => cb.onResume());
+
+    const pauseRestartBtn = el('button', 'btn-secondary', ['重新開始']);
+    pauseRestartBtn.type = 'button';
+    pauseRestartBtn.addEventListener('click', () => cb.onRestart());
+
+    const rulesGuideEl = el('details', 'rules-guide', [
+      el('summary', undefined, ['玩法與得分規則']),
+      el('ul', undefined, [
+        el('li', undefined, [
+          '操作：桌機用 ← / Z 與 → / / 控擋板、空白鍵蓄力發球、↑ / A / D 搖檯；手機點左／右半邊控擋板，右下角長按發球。',
+        ]),
+        el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
+        el('li', undefined, [
+          '雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。',
+        ]),
+        el('li', undefined, ['任務與重力風暴：依序完成任務提升結算倍率並拿加球；一輪任務全破進入重力風暴 ×3。']),
+      ]),
+    ]);
+
+    pauseEl.replaceChildren(
+      el('div', 'card', [
+        pauseTitleEl,
+        volRow,
+        bloomRow,
+        motionRow,
+        rulesGuideEl,
+        el('div', 'modal-actions', [this.pauseResumeBtn, pauseRestartBtn]),
+      ]),
+    );
+    pauseEl.addEventListener('click', (e) => {
+      if (e.target === pauseEl) cb.onResume();
+    });
+
+    // ---- 遊戲結束畫面 ----
+    const overTitleEl = el('div', 'title', ['GAME OVER']);
+    overTitleEl.id = 'over-title';
+    this.overPtsEl = el('div', 'pts');
+    this.overRecordEl = el('div', 'record hidden');
+    this.overBestEl = el('div', 'dim');
+    this.statMissionCell = el('div', 'stat-cell');
+    this.statBonusCell = el('div', 'stat-cell');
+    this.statComboCell = el('div', 'stat-cell');
+    this.statMb3Cell = el('div', 'stat-cell hidden');
+    this.statWizardCell = el('div', 'stat-cell hidden');
+    this.statExtraCell = el('div', 'stat-cell hidden');
+    this.overReplayBtn = el('button', undefined, ['再玩一局']);
+    this.overReplayBtn.type = 'button';
+    this.overReplayBtn.addEventListener('click', () => cb.onReplay());
+    overEl.replaceChildren(
+      el('div', 'card', [
+        overTitleEl,
+        this.overPtsEl,
+        this.overRecordEl,
+        this.overBestEl,
+        el('div', 'summary', [
+          this.statMissionCell,
+          this.statBonusCell,
+          this.statComboCell,
+          this.statMb3Cell,
+          this.statWizardCell,
+          this.statExtraCell,
+        ]),
+        this.overReplayBtn,
+      ]),
+    );
+
+    // ---- 操作說明面板 ----
+    this.devHelpBlock = el('div', 'batch', [
+      el('span', 'dim', ['開發：']),
+      kbd('R'),
+      ' 重設球 ',
+      kbd('N'),
+      ' 新局 ',
+      kbd('1'),
+      kbd('2'),
+      kbd('3'),
+      ' 固定發球 ',
+      kbd('T'),
+      ' 高速球',
+      el('br'),
+      kbd('4'),
+      '/',
+      kbd('5'),
+      ' 高架測試球 ',
+      kbd('6'),
+      '/',
+      kbd('7'),
+      ' 內回球道送球 ',
+      kbd('L'),
+      ' 三燈全亮',
+      el('br'),
+      kbd('K'),
+      ' 鎖球燈亮 ',
+      kbd('G'),
+      ' 重力風暴',
+      el('br'),
+      kbd('B'),
+      ' 高速批次 ',
+      kbd('C'),
+      ' 碰撞體 ',
+      kbd('`'),
+      ' 開發面板',
+    ]);
+    this.devHintBlock = el('span', 'dim', [el('br'), kbd('`'), ' 開發面板']);
+    const helpTitle = el('b', undefined, ['GRAVITY STATION']);
+    helpTitle.style.color = 'var(--cyan)';
+    helpEl.replaceChildren(
+      helpTitle,
+      ' 重力航站',
+      el('br'),
+      kbd('←'),
+      '/',
+      kbd('Z'),
+      ' 左擋板　',
+      kbd('→'),
+      '/',
+      kbd('/'),
+      ' 右擋板',
+      el('br'),
+      kbd('空白鍵'),
+      ' 按住蓄力、放開發球',
+      el('br'),
+      el('span', 'dim', [`技巧路線：適中力道（約 ${skLo}–${skHi} cm/s）`]),
+      el('br'),
+      el('span', 'dim', ['轉輪轉滿 → 打左環形高架鎖球；鎖 2 顆 → 三球']),
+      el('br'),
+      kbd('↑'),
+      ' 搖檯　',
+      kbd('A'),
+      '/',
+      kbd('D'),
+      ' 往左／右搖 ',
+      el('span', 'dim', ['（太頻繁會傾斜）']),
+      el('br'),
+      kbd('P'),
+      '/',
+      kbd('Esc'),
+      ' 暫停設定　',
+      kbd('M'),
+      ' 靜音　',
+      kbd('H'),
+      ' 說明　',
+      kbd('Enter'),
+      ' 再玩',
+      this.devHintBlock,
+      this.devHelpBlock,
+    );
+  }
+
+  renderHelp(devPanel: boolean, devAllowed: boolean): void {
+    this.devHelpBlock.classList.toggle('hidden', !devPanel);
+    this.devHintBlock.classList.toggle('hidden', !devAllowed || devPanel);
+  }
+
+  isHelpOpen(): boolean {
+    return !this.helpEl.classList.contains('hidden');
+  }
+
+  setHelpOpen(open: boolean): void {
+    this.helpEl.classList.toggle('hidden', !open);
+    this.btnHelp.setAttribute('aria-expanded', String(open));
+  }
+
+  syncPauseUi(): void {
+    this.volInputEl.value = String(Math.round(this.cb.getVolume() * 100));
+    this.volValueEl.textContent = `${this.volInputEl.value}%`;
+    const bloom = this.cb.getBloom();
+    this.bloomToggleBtn.classList.toggle('active', bloom);
+    this.bloomToggleBtn.setAttribute('aria-pressed', String(bloom));
+    this.bloomToggleBtn.textContent = bloom ? '開啟' : '關閉';
+    const rm = this.cb.getReducedMotion();
+    this.motionToggleBtn.classList.toggle('active', rm);
+    this.motionToggleBtn.setAttribute('aria-pressed', String(rm));
+    this.motionToggleBtn.textContent = rm ? '開啟' : '關閉';
+  }
+
+  setPausedUi(paused: boolean): void {
+    this.pauseEl.classList.toggle('hidden', !paused);
+    this.btnPause.setAttribute('aria-expanded', String(paused));
+    if (paused) {
+      this.syncPauseUi();
+      this.pauseResumeBtn.focus({ preventScroll: true });
+    }
+  }
+
+  updateGameOver(r: GameRules, bestAtGameStart: number, touchActive: boolean, onBeforeOpen: () => void): void {
+    const isOver = r.state === 'gameOver';
+    if (isOver && (!this.overOpen || this.overTouchMode !== touchActive)) {
+      this.overTouchMode = touchActive;
+      const record = r.score > 0 && r.score >= r.best && r.score > bestAtGameStart;
+      setText(this.overPtsEl, r.score.toLocaleString());
+      this.overRecordEl.classList.toggle('hidden', !record);
+      setText(this.overRecordEl, record ? 'NEW RECORD 新紀錄！' : '');
+      setText(this.overBestEl, `最高分 ${r.best.toLocaleString()}`);
+      setText(this.statMissionCell, `任務 ${r.stats.missionsCompleted}`);
+      setText(this.statBonusCell, `結算 +${r.stats.bonusTotal.toLocaleString()}`);
+      setText(this.statComboCell, `最多連續 ×${Math.max(1, r.stats.maxCombo)}`);
+      this.statMb3Cell.classList.toggle('hidden', !r.stats.multiball3Starts);
+      setText(this.statMb3Cell, r.stats.multiball3Starts ? `三球 ${r.stats.multiball3Starts}` : '');
+      this.statWizardCell.classList.toggle('hidden', !r.stats.wizardStarts);
+      setText(this.statWizardCell, r.stats.wizardStarts ? `風暴 +${r.stats.wizardBonus.toLocaleString()}` : '');
+      this.statExtraCell.classList.toggle('hidden', !r.stats.extraBalls);
+      setText(this.statExtraCell, r.stats.extraBalls ? `加球 ${r.stats.extraBalls}` : '');
+      setText(this.overReplayBtn, `再玩一局${touchActive ? '' : '（Enter）'}`);
+    }
+    if (isOver !== this.overOpen) {
+      this.overOpen = isOver;
+      this.overEl.classList.toggle('hidden', !isOver);
+      if (isOver) {
+        onBeforeOpen();
+        this.overReplayBtn.focus({ preventScroll: true });
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
-# Gravity Station 重力航站 — M4
+# Gravity Station 重力航站（v0.8.0）
 
-單人 3D 彈珠檯（固定斜俯視）。目前做到 **M4**。
+單人 3D 彈珠檯（固定斜俯視）。已完成 **M0–M4 核心玩法**，並於 **v0.5–v0.8** 持續完成毛玻璃現代化介面、3D 光影質感、空間立體聲、固定步長渲染內插與模組化架構升級。
 
 **線上試玩**：https://kkdisk.github.io/3D_PinBall/ （推到 `main` 後由 GitHub Actions 自動測試、打包、部署）
 
@@ -159,7 +159,7 @@ M4 規則（數值在 `tableConfig.ts` 的 `spinner` 與 `rules.lock`、`rules.w
   - 多球顯示「雙球 ×2」或「三球 ×3」。
   - 狀態列：任務與進度、結算倍率、保護倒數、傾斜警告、連續數。傾斜時改成紅色的 TILT 提示；重力風暴時顯示倍率、倒數和期間得分。
   - 最近的得分提示。
-- **右上角**：靜音鈕。
+- **右上角工具列**：`?` 操作說明、`⏸` 暫停與設定（音量、光暈、簡化動態、折疊玩法規則）、`♪` 靜音切換。
 - **左上開發 HUD**（預設隱藏）：球速、場上球數與狀態、蓄力條、擋板按鍵、各種命中次數（彈跳柱／目標／高架／技巧／雙球）。
 - **左上違規計數**：穿牆、嵌入、出界、卡死，以及上層球誤撞下層物件的計數。
 
@@ -213,10 +213,29 @@ src/
   sim/highSpeedBatch.ts 可重現的高速批次測試＋確定性擋板機器人
   input.ts              鍵盤＋觸控指標狀態（每個 pointerId 一個區），preventDefault，blur / visibilitychange 清鍵
   platform/touch.ts     觸控：左右半邊擋板、發球鍵、搖檯鈕（pointer capture，可多指）
-  platform/audio.ts     WebAudio 合成音效（使用者操作後才解鎖、靜音、節流）
-  platform/storage.ts   localStorage 最高分／靜音（資料壞掉或被封鎖時不當掉）
-  render/scene.ts       Three.js 霓虹畫面：光暈、星空、格線、命中閃光；鏡頭自動縮放，讓整張桌面放進分數列以下的空間
-  main.ts               主迴圈＋計分 HUD＋結束畫面＋音效觸發＋開發鍵
+  platform/audio.ts     WebAudio 合成音效（含空間立體聲定位、動態壓縮、靜音、節流）
+  platform/storage.ts   localStorage 最高分／音量／光暈／動態偏好（資料壞掉或被封鎖時不當掉）
+  render/
+    palette.ts          霓虹太空調色盤常數
+    PlayfieldTextures.ts 星雲貼圖與程式化航站檯面貼圖（基礎色、自發光、微粗糙度）
+    TableMeshBuilder.ts 檯面 3D 幾何建立與每幀動態物件更新
+    VfxSystem.ts        物件池化 VFX（鋼珠光軌、撞擊火花、擴散光環、動態點光源）
+    CameraFitter.ts     依視窗比例與安全區自動取景計算
+    TableRenderer.ts    Three.js 主協調器（MSAA Bloom、內插渲染、WebGL Context 恢復與釋放）
+    scene.ts            相容轉匯出（指向 TableRenderer）
+  ui/
+    dom.ts              DOM 輔助與視窗佈局同步工具
+    ScoreboardUi.ts     毛玻璃計分板、數值格式化快取與蓄力指示
+    BannerQueue.ts      重大事件橫幅排程佇列
+    ModalUi.ts          暫停設定彈窗（含規則導引）、遊戲結束卡片與說明面板
+    DevHud.ts           開發 HUD 與高速批次結果面板
+    AudioBridge.ts      模擬／規則事件與空間立體聲音效橋接
+    actionHandler.ts    玩家熱鍵與開發測試動作派發器
+    devBridge.ts        `window.__gs` 開發測試掛勾
+  main.ts               固定步長主迴圈與各模組協調進入點
+docs/
+  ROADMAP_PLAN.md       後續改版計畫書（v0.8.0 → v1.0.0）
+  TODO.md               可持續追蹤任務清單
 tests/                  vitest（Node 無頭物理）
 scripts/browser-smoke.mjs  用本機 Chrome / Edge 無頭跑的瀏覽器冒煙測試（M0／M1 項目）
 scripts/m2-browser.mjs     M2 瀏覽器測試：真實按鍵打完一局、最高分與靜音保存、手機模擬兩指觸控
@@ -228,8 +247,9 @@ scripts/m4-browser.mjs     M4 瀏覽器測試：轉輪、鎖球、三球、重�
 ## 測試（可重跑）
 
 ```powershell
+npm run lint            # Biome Lint 與格式檢查
 npm run typecheck       # TypeScript 型別檢查
-npm test                # vitest：95 項，約 30 秒，不需瀏覽器
+npm test                # vitest：107 項（7 個測試檔），約 20 秒，不需瀏覽器
 npm run build           # 正式打包（檢查能否打包）
 
 # 瀏覽器冒煙測試：另開一個終端機先跑 npm run dev，再執行

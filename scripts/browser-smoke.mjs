@@ -39,7 +39,9 @@ for (const channel of channels) {
   await page.goto(url);
   await page.waitForFunction(() => window.__gs !== undefined, null, { timeout: 30000 });
   // M0／M1 的「落球 → 下一球」驗收不含 M3 球保護（球保護另由 test:m3 驗）
-  await page.evaluate(() => { window.__gs.cfg.rules.ballSave.seconds = 0; });
+  await page.evaluate(() => {
+    window.__gs.cfg.rules.ballSave.seconds = 0;
+  });
   await page.mouse.click(640, 300);
   await sleep(500);
   check('版本', true, await page.evaluate(() => navigator.userAgent.match(/(Chrome|Edg)\/[\d.]+/g)?.join(' ')));
@@ -53,7 +55,15 @@ for (const channel of channels) {
       return {
         phase: s.readyBall ? 'ready' : (s.balls[0]?.phase ?? 'none'),
         balls: s.balls.length,
-        rules: { score: r.score, best: r.best, ball: r.ball, state: r.state, multiball: r.multiball, lights: [...r.lights], stats: JSON.parse(JSON.stringify(r.stats)) },
+        rules: {
+          score: r.score,
+          best: r.best,
+          ball: r.ball,
+          state: r.state,
+          multiball: r.multiball,
+          lights: [...r.lights],
+          stats: JSON.parse(JSON.stringify(r.stats)),
+        },
         charge: s.charge,
         angles: [...s.flipperAngles],
         counters: { ...s.counters },
@@ -107,8 +117,11 @@ for (const channel of channels) {
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await sleep(100);
   s = await st();
-  check('按住 ← + 空白鍵時失焦 → 按鍵狀態清空、擋板回落', !s.ctl.left && !s.ctl.launch && s.pressed === 0 && s.phase === 'ready',
-    `pressed=${s.pressed} phase=${s.phase}`);
+  check(
+    '按住 ← + 空白鍵時失焦 → 按鍵狀態清空、擋板回落',
+    !s.ctl.left && !s.ctl.launch && s.pressed === 0 && s.phase === 'ready',
+    `pressed=${s.pressed} phase=${s.phase}`,
+  );
   check('失焦後擋板回到靜止、未誤發球', (await waitAngles([L[0], R[0]])) && (await st()).counters.launches === 0);
   await page.keyboard.up('ArrowLeft');
   await page.keyboard.up('Space');
@@ -134,22 +147,50 @@ for (const channel of channels) {
 
   // --- 空白鍵蓄力：弱 / 中 / 滿 ---
   const launchSpeeds = [];
-  // 無頭軟體渲染偶爾整幀卡住（蓄力用模擬時間計），所以改成「按住直到蓄力條到達目標」再放開
+  const waitFrames = async (n = 2) => {
+    await page.evaluate(
+      (count) =>
+        new Promise((res) => {
+          let left = count;
+          const step = () => (--left <= 0 ? res() : requestAnimationFrame(step));
+          requestAnimationFrame(step);
+        }),
+      n,
+    );
+  };
+  const runUntil = async (cond, maxSec, arg = null) => {
+    await page.evaluate(
+      ({ src, maxSec, arg }) => {
+        const g = window.__gs;
+        const f = new Function('g', 'arg', `return (${src})(g, arg)`);
+        const n = Math.round(maxSec * 120);
+        for (let i = 0; i < n && !f(g, arg); i++) g.game.step(g.input.controls());
+      },
+      { src: cond.toString(), maxSec, arg },
+    );
+    await waitFrames(2);
+    return st();
+  };
   for (const target of [0.03, 0.45, 0.99]) {
     await page.evaluate(() => window.__gs.action('reset'));
     const t0 = Date.now();
     while (Date.now() - t0 < 3000 && (await st()).phase !== 'ready') await sleep(30);
     await page.keyboard.down('Space');
     const t1 = Date.now();
-    while (Date.now() - t1 < 5000 && (await st()).charge < target) await sleep(10);
+    while (Date.now() - t1 < 5000 && (await st()).charge === 0) await sleep(20);
+    await runUntil((g, want) => g.sim.charge >= want, 2, target);
     await page.keyboard.up('Space');
+    await waitFrames(2);
     const t2 = Date.now();
     while (Date.now() - t2 < 3000 && (await st()).phase === 'ready') await sleep(30);
     s = await st();
     launchSpeeds.push(Math.round(s.last));
   }
-  check('空白鍵弱/中/滿蓄力 出球速度遞增', launchSpeeds[0] < launchSpeeds[1] && launchSpeeds[1] < launchSpeeds[2],
-    launchSpeeds.join(' / ') + ' cm/s');
+  check(
+    '空白鍵弱/中/滿蓄力 出球速度遞增',
+    launchSpeeds[0] < launchSpeeds[1] && launchSpeeds[1] < launchSpeeds[2],
+    launchSpeeds.join(' / ') + ' cm/s',
+  );
 
   // 非待發時按空白鍵無效
   await sleep(300);
@@ -173,111 +214,167 @@ for (const channel of channels) {
 
   // --- 落球 → 下一顆球只送一次（真實迴圈，計球輪）---
   await page.keyboard.press('KeyN');
-  await sleep(300);
+  await waitFrames(2);
   const c0 = (await st()).counters;
   await page.keyboard.press('Digit2');
-  await waitFor((x) => x.counters.drains > c0.drains, 15000);
-  // 無頭軟體渲染幀率低、模擬時間比牆鐘慢：等到送球後再多觀察一下，確認不會重複送球
-  await waitFor((x) => x.phase === 'ready', 30000);
-  await sleep(1500);
+  await waitFrames(2);
+  await runUntil((g, d0) => g.sim.counters.drains > d0, 25, c0.drains);
+  await runUntil((g) => !!g.sim.readyBall, 5);
+  // 再推進 0.5 秒模擬時間確認不會重複送球
+  const tAfterServe = await page.evaluate(() => window.__gs.sim.time);
+  await runUntil((g, targetT) => g.sim.time >= targetT, 1, tAfterServe + 0.5);
   s = await st();
   await page.screenshot({ path: `test-results/${channel}-02-after-drain.png` });
-  check('中力發球 → 落球 → 只送一顆新球、回到待發、進入第 2 球',
+  check(
+    '中力發球 → 落球 → 只送一顆新球、回到待發、進入第 2 球',
     s.counters.drains - c0.drains === 1 && s.counters.serves - c0.serves === 1 && s.phase === 'ready' && s.rules.ball === 2,
-    `drains+${s.counters.drains - c0.drains} serves+${s.counters.serves - c0.serves} phase=${s.phase} ball=${s.rules.ball}`);
+    `drains+${s.counters.drains - c0.drains} serves+${s.counters.serves - c0.serves} phase=${s.phase} ball=${s.rules.ball}`,
+  );
 
   // --- 高架測試球（4 左、5 右）：完成一次、+1000、回到內回球道 ---
-  for (const [key, id] of [['Digit4', 'left'], ['Digit5', 'right']]) {
+  for (const [key, id] of [
+    ['Digit4', 'left'],
+    ['Digit5', 'right'],
+  ]) {
     await page.keyboard.press('KeyN');
-    await sleep(200);
+    await waitFrames(2);
     const d0 = (await st()).counters.drains;
     await page.keyboard.press(key);
-    const ok = await waitFor((x) => (x.rules.stats.rampCompletions[id] ?? 0) >= 1, 20000);
-    await waitFor((x) => x.counters.drains > d0, 20000);
+    await waitFrames(2);
+    await runUntil((g, rampId) => (g.rules.stats.rampCompletions[rampId] ?? 0) >= 1, 15, id);
+    const ok = ((await st()).rules.stats.rampCompletions[id] ?? 0) >= 1;
+    await runUntil((g, drainStart) => g.sim.counters.drains > drainStart, 20, d0);
     s = await st();
-    check(`${key === 'Digit4' ? '4 左環形高架' : '5 右直坡'} 測試球完成一次 +1000`, ok && s.rules.stats.rampCompletions[id] === 1 && s.rules.score >= 1000,
-      `completions=${JSON.stringify(s.rules.stats.rampCompletions)} score=${s.rules.score}`);
+    check(
+      `${key === 'Digit4' ? '4 左環形高架' : '5 右直坡'} 測試球完成一次 +1000`,
+      ok && s.rules.stats.rampCompletions[id] === 1 && s.rules.score >= 1000,
+      `completions=${JSON.stringify(s.rules.stats.rampCompletions)} score=${s.rules.score}`,
+    );
   }
 
   // --- 搖檯：↑ 對檯上的球作用一次，冷卻中再按無效；A / D 冷卻後可用 ---
   await page.keyboard.press('KeyN');
-  await sleep(200);
+  await waitFrames(2);
   await page.keyboard.press('Digit6');
-  await sleep(300);
+  await waitFrames(2);
   const n0 = (await st()).counters.nudges;
   const vz0 = await page.evaluate(() => window.__gs.sim.ballVel().z);
   await page.keyboard.press('ArrowUp');
-  await sleep(50);
+  await waitFrames(2);
   await page.keyboard.press('KeyA'); // 冷卻中
-  await sleep(50);
+  await waitFrames(1);
   const n1 = (await st()).counters.nudges;
   // 等冷卻：以模擬時間為準（軟體渲染＋光暈時模擬比牆鐘慢）
   const t0 = await page.evaluate(() => window.__gs.sim.time);
-  await page.waitForFunction((t) => window.__gs.sim.time > t + 0.7, t0, { timeout: 15000 });
+  await runUntil((g, targetT) => g.sim.time > targetT, 2, t0 + 0.7);
   await page.keyboard.press('KeyD');
+  await waitFrames(2);
   await waitFor((x) => x.counters.nudges >= n0 + 2, 3000);
   s = await st();
-  check('搖檯：↑ 生效一次、冷卻中無效、冷卻後 D 生效', n1 - n0 === 1 && s.counters.nudges - n0 === 2,
-    `nudges +${n1 - n0} → +${s.counters.nudges - n0}, vz before ${vz0.toFixed(0)}`);
+  check(
+    '搖檯：↑ 生效一次、冷卻中無效、冷卻後 D 生效',
+    n1 - n0 === 1 && s.counters.nudges - n0 === 2,
+    `nudges +${n1 - n0} → +${s.counters.nudges - n0}, vz before ${vz0.toFixed(0)}`,
+  );
 
   // --- 雙球：M 三燈全亮 → 5 右坡 → 放出第二顆；兩顆落下只扣一球 ---
   await page.keyboard.press('KeyN');
-  await sleep(200);
+  await waitFrames(2);
   await page.keyboard.press('KeyL');
-  await sleep(100);
+  await waitFrames(2);
   s = await st();
   const lit = s.rules.lights.every(Boolean);
   const md0 = s.counters.drains;
   await page.keyboard.press('Digit5');
-  const mbOk = await waitFor((x) => x.rules.multiball && x.balls === 2, 20000);
+  await waitFrames(2);
+  s = await runUntil((g) => g.rules.multiball && g.sim.balls.length === 2, 15);
+  const mbOk = s.rules.multiball && s.balls === 2;
   await page.screenshot({ path: `test-results/${channel}-03-multiball.png` });
-  await waitFor((x) => x.rules.ball === 2 && x.phase === 'ready', 40000);
+  await runUntil((g) => g.rules.ball === 2 && !!g.sim.readyBall, 30);
   s = await st();
-  check('三燈＋右坡 → 雙球（兩顆在檯）→ 依序落下只扣一個球輪', lit && mbOk && s.rules.stats.multiballStarts === 1 && s.rules.ball === 2 && s.counters.drains - md0 === 2,
-    `starts=${s.rules.stats.multiballStarts} drains+${s.counters.drains - md0} ball=${s.rules.ball} score=${s.rules.score}`);
+  check(
+    '三燈＋右坡 → 雙球（兩顆在檯）→ 依序落下只扣一個球輪',
+    lit && mbOk && s.rules.stats.multiballStarts === 1 && s.rules.ball === 2 && s.counters.drains - md0 === 2,
+    `starts=${s.rules.stats.multiballStarts} drains+${s.counters.drains - md0} ball=${s.rules.ball} score=${s.rules.score}`,
+  );
 
   // --- 第三球落下 → 結束畫面 → Enter 重玩，保留最高分 ---
   const before = await st();
-  await page.evaluate(() => { window.__gs.rules.ball = 3; });
+  await page.evaluate(() => {
+    window.__gs.rules.ball = 3;
+  });
   await page.keyboard.press('Digit2');
-  const over = await waitFor((x) => x.rules.state === 'gameOver', 45000);
-  const overVisible = await page.evaluate(() => !document.getElementById('over').classList.contains('hidden') && document.getElementById('over').textContent.includes('GAME OVER'));
+  await waitFrames(2);
+  s = await runUntil((g) => g.rules.state === 'gameOver', 30);
+  const over = s.rules.state === 'gameOver';
+  const overVisible = await page.evaluate(
+    () =>
+      !document.getElementById('over').classList.contains('hidden') && document.getElementById('over').textContent.includes('GAME OVER'),
+  );
   await page.screenshot({ path: `test-results/${channel}-04-game-over.png` });
-  s = await st();
   const finalScore = s.rules.score;
   await page.keyboard.down('Space');
-  await sleep(300);
+  await waitFrames(2);
   await page.keyboard.up('Space');
+  await waitFrames(1);
   const noLaunch = (await st()).counters.launches === s.counters.launches;
   await page.keyboard.press('Enter');
-  await sleep(300);
+  await waitFrames(2);
   s = await st();
-  check('第三球落下 → 結束畫面顯示分數；結束時發射無效；Enter 重玩清分數、保留最高分',
-    over && overVisible && noLaunch && s.rules.state === 'playing' && s.rules.score === 0 && s.rules.ball === 1 && s.rules.best >= finalScore && s.rules.best >= before.rules.score && s.phase === 'ready',
-    `over=${over} overlay=${overVisible} noLaunch=${noLaunch} final=${finalScore} best=${s.rules.best}`);
+  check(
+    '第三球落下 → 結束畫面顯示分數；結束時發射無效；Enter 重玩清分數、保留最高分',
+    over &&
+      overVisible &&
+      noLaunch &&
+      s.rules.state === 'playing' &&
+      s.rules.score === 0 &&
+      s.rules.ball === 1 &&
+      s.rules.best >= finalScore &&
+      s.rules.best >= before.rules.score &&
+      s.phase === 'ready',
+    `over=${over} overlay=${overVisible} noLaunch=${noLaunch} final=${finalScore} best=${s.rules.best}`,
+  );
   const hudText = await page.evaluate(() => document.getElementById('score').textContent);
   check('計分 HUD 顯示分數、球數、燈號', /球 1\/3/.test(hudText) && hudText.includes('燈'), hudText.replace(/\s+/g, ' ').trim());
 
   // --- 高速測試球（T）---
   await page.keyboard.press('KeyT');
-  await sleep(700);
+  await waitFrames(2);
+  const tKeyT = await page.evaluate(() => window.__gs.sim.time);
+  await runUntil((g, targetT) => g.sim.time >= targetT, 1, tKeyT + 0.35);
   await page.keyboard.press('KeyC');
-  await sleep(200);
+  await waitFrames(2);
   await page.screenshot({ path: `test-results/${channel}-05-highspeed-colliders.png` });
   await page.keyboard.press('KeyC');
+  await waitFrames(1);
 
   // --- 高速批次（瀏覽器內，與 vitest 同一份程式）---
   const batch = await page.evaluate(async () => {
     const b = await window.__gs.runBatch();
     return { passed: b.passed, runs: b.runs.length, ok: b.runs.filter((r) => r.passed).length, totals: b.totals, ms: b.ms };
   });
-  check(`瀏覽器內高速批次 ${batch.runs} 次`, batch.passed,
-    `${batch.ok}/${batch.runs} 通過，落球 ${batch.totals.drains}、送球 ${batch.totals.serves}、穿透 ${batch.totals.tunnels + batch.totals.penetrations}、出界 ${batch.totals.escapes}、卡死 ${batch.totals.stucks}、上下層 ${batch.totals.layerHits}、${Math.round(batch.ms)} ms`);
+  check(
+    `瀏覽器內高速批次 ${batch.runs} 次`,
+    batch.passed,
+    `${batch.ok}/${batch.runs} 通過，落球 ${batch.totals.drains}、送球 ${batch.totals.serves}、穿透 ${batch.totals.tunnels + batch.totals.penetrations}、出界 ${batch.totals.escapes}、卡死 ${batch.totals.stucks}、上下層 ${batch.totals.layerHits}、${Math.round(batch.ms)} ms`,
+  );
 
   s = await st();
   const live = s.counters;
-  check('試玩過程中 0 穿牆/嵌入/出界/卡死/上下層誤撞', live.tunnels + live.penetrations + live.escapes + live.stucks + live.layerHits === 0, JSON.stringify(live));
-  const fps = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => (++n < 30 ? requestAnimationFrame(f) : res(n / ((performance.now() - t0) / 1000))); requestAnimationFrame(f); }));
+  check(
+    '試玩過程中 0 穿牆/嵌入/出界/卡死/上下層誤撞',
+    live.tunnels + live.penetrations + live.escapes + live.stucks + live.layerHits === 0,
+    JSON.stringify(live),
+  );
+  const fps = await page.evaluate(
+    () =>
+      new Promise((res) => {
+        let n = 0;
+        const t0 = performance.now();
+        const f = () => (++n < 30 ? requestAnimationFrame(f) : res(n / ((performance.now() - t0) / 1000)));
+        requestAnimationFrame(f);
+      }),
+  );
   check('無頭軟體渲染幀率（僅供參考）', true, fps.toFixed(1) + ' fps');
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();

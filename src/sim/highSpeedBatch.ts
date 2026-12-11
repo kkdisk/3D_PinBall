@@ -88,7 +88,7 @@ export function runHighSpeedBatch(
     for (let r = 0; r < runs; r++) {
       // 讓擋板回到靜止
       for (let i = 0; i < 30; i++) sim.step();
-      const evStart = sim.events.length;
+      const evStart = sim.totalEvents;
       const c0 = { ...sim.counters };
       sim.maxSpeed = 0;
       sim.launchWithSpeed(launchSpeed);

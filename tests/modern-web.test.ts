@@ -15,6 +15,7 @@ import { FixedStepper } from '../src/sim/fixedStep';
 import { initRapier, PhysicsWorld } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
 import { tableConfig, type MissionKind } from '../src/tableConfig';
+import { BannerQueue } from '../src/ui/BannerQueue';
 
 const games: Game[] = [];
 const worlds: PhysicsWorld[] = [];
@@ -71,16 +72,7 @@ describe('Modern Web 回歸測試', () => {
   });
 
   it('tableConfig 任務列表的 kind 皆為合法 MissionKind', () => {
-    const valid = new Set<MissionKind>([
-      'ramps',
-      'bumper',
-      'combo',
-      'spin',
-      'target',
-      'ramp:left',
-      'ramp:right',
-      'skill',
-    ]);
+    const valid = new Set<MissionKind>(['ramps', 'bumper', 'combo', 'spin', 'target', 'ramp:left', 'ramp:right', 'skill']);
     for (const m of tableConfig.rules.missions.list) {
       expect(valid.has(m.kind)).toBe(true);
     }
@@ -131,6 +123,7 @@ describe('Modern Web 回歸測試', () => {
     expect(() => {
       sfx.play('ramp', 1, -0.5);
       sfx.play('launch', 0.8, 0.65);
+      sfx.play('lockLit');
     }).not.toThrow();
   });
 
@@ -222,9 +215,7 @@ describe('Modern Web 回歸測試', () => {
     rules.lights = rules.lights.map(() => true);
     rules.handle({ type: 'ramp', ball: 1, ramp: 'right' }, host);
     const ev1 = rules.takeEvents();
-    expect(ev1.map((e) => e.type)).toEqual(
-      expect.arrayContaining(['lockLit', 'lock', 'multiball', 'combo', 'mission']),
-    );
+    expect(ev1.map((e) => e.type)).toEqual(expect.arrayContaining(['lockLit', 'lock', 'multiball', 'combo', 'mission']));
     expect(ev1.some((e) => e.type === 'multiball' && e.balls === 3)).toBe(true);
     expect(ev1.some((e) => e.type === 'multiball' && e.balls === 2)).toBe(true);
 
@@ -274,5 +265,66 @@ describe('Modern Web 回歸測試', () => {
     rules.onNudge();
     rules.reset();
     expect(rules.takeEvents()).toEqual([]);
+  });
+
+  it('Simulation.violations() 在事件超過 400 筆截斷上限後仍可準確偵測違規', () => {
+    const sim = new Simulation(tableConfig);
+    try {
+      // 產生超過 450 筆正常事件，將 events 滾動超過 400 筆上限
+      for (let i = 0; i < 460; i++) {
+        sim.placeInPlay({ x: 0, y: tableConfig.ball.radius, z: 0 }, { x: 0, y: 0, z: 0 });
+        sim.serveBall();
+      }
+      const evStart = sim.totalEvents;
+      expect(evStart).toBeGreaterThan(400);
+
+      // 強制讓球心瞬間穿過實心高架製造穿牆違規
+      const b = sim.placeInPlay({ x: -9, y: tableConfig.ball.radius, z: 0 }, { x: 0, y: 0, z: 0 });
+      b.body.setTranslation({ x: -17, y: tableConfig.ball.radius, z: 0 }, true);
+      sim.step();
+
+      const found = sim.violations(evStart);
+      expect(found.some((e) => e.type === 'tunnel')).toBe(true);
+    } finally {
+      sim.phys.free();
+    }
+  });
+
+  it('BannerQueue 同幀多個重大事件時依序排隊顯示不覆蓋，且 clear() 正確重置', () => {
+    const classes = new Set<string>(['hidden']);
+    const fakeEl = {
+      textContent: '',
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        contains: (c: string) => classes.has(c),
+      },
+    } as unknown as HTMLElement;
+
+    const bq = new BannerQueue(fakeEl, () => true);
+    bq.enqueue('任務完成');
+    bq.enqueue('重力風暴！');
+    expect(bq.activeText).toBe('任務完成');
+    expect(bq.pendingCount).toBe(1);
+    expect(classes.has('hidden')).toBe(false);
+
+    // 排隊存在時縮短第一條時長至 1.1s，推進 1.15s 應自動切到第二條
+    bq.update(1.15);
+    expect(bq.activeText).toBe('重力風暴！');
+    expect(bq.pendingCount).toBe(0);
+    expect(fakeEl.textContent).toBe('重力風暴！');
+
+    // 第二條跑完後自動隱藏
+    bq.update(1.8);
+    expect(bq.activeText).toBeNull();
+    expect(classes.has('hidden')).toBe(true);
+
+    // clear() 清空佇列
+    bq.enqueue('雙球！');
+    bq.enqueue('三球！');
+    bq.clear();
+    expect(bq.activeText).toBeNull();
+    expect(bq.pendingCount).toBe(0);
+    expect(classes.has('hidden')).toBe(true);
   });
 });

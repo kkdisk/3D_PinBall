@@ -91,10 +91,7 @@ function sampleSpline(points: readonly RampPoint[], step: number): [number, numb
   return out;
 }
 
-export function buildRamp(
-  item: RampCfg['items'][number],
-  rc: RampCfg,
-): RampGeometry {
+export function buildRamp(item: RampCfg['items'][number], rc: RampCfg): RampGeometry {
   const raw = sampleSpline(item.points, rc.sampleStep);
   const samples: RampSample[] = [];
   let s = 0;
@@ -134,7 +131,14 @@ export function buildRamp(
     const o = c.halfW + rc.railThickness;
     const w = c.halfW;
     const P = (off: number, y: number) => verts.push(c.x + c.nx * off, y, c.z + c.nz * off);
-    P(o, bot); P(o, top); P(w, top); P(w, c.y); P(-w, c.y); P(-w, top); P(-o, top); P(-o, bot);
+    P(o, bot);
+    P(o, top);
+    P(w, top);
+    P(w, c.y);
+    P(-w, c.y);
+    P(-w, top);
+    P(-o, top);
+    P(-o, bot);
   });
   const N = 8;
   const idx: number[] = [];
@@ -151,7 +155,12 @@ export function buildRamp(
   // 兩端封口（U 形拆成三個凸四邊形）
   const cap = (base: number, flip: boolean) => {
     const tris = [
-      [0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 7], [7, 4, 5], [7, 5, 6],
+      [0, 1, 2],
+      [0, 2, 3],
+      [0, 3, 4],
+      [0, 4, 7],
+      [7, 4, 5],
+      [7, 5, 6],
     ];
     for (const [p, q, r] of tris) {
       if (flip) idx.push(base + p, base + q, base + r);

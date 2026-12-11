@@ -101,7 +101,7 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
       const s0 = a0 + ((a1 - a0) * i) / n;
       const s1 = a0 + ((a1 - a0) * (i + 1)) / n;
       // 往兩端各延伸一點點以封住接縫
-      const ext = ((s1 - s0) * 0.15);
+      const ext = (s1 - s0) * 0.15;
       const p0: Vec2 = [cx + r * Math.cos(s0 - ext), cz + r * Math.sin(s0 - ext)];
       const p1: Vec2 = [cx + r * Math.cos(s1 + ext), cz + r * Math.sin(s1 + ext)];
       add(`${id}-${i}`, 'arc', p0, p1, wt, t.outerWallHeight);
@@ -132,7 +132,14 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
     const rTo = mirrorX(centerX, g.left.to);
     const gzr = guideZAt(rFrom, rTo, R.innerX);
     add('lane-right-wall', 'lane', [R.innerX, R.capInnerZ], [R.innerX, gzr - il.exitGap], il.wallThickness, il.wallHeight);
-    add('lane-right-cap', 'cap', [playfieldRightX, R.capOuterZ], [R.innerX - il.wallThickness / 2, R.capInnerZ], il.wallThickness, il.wallHeight);
+    add(
+      'lane-right-cap',
+      'cap',
+      [playfieldRightX, R.capOuterZ],
+      [R.innerX - il.wallThickness / 2, R.capInnerZ],
+      il.wallThickness,
+      il.wallHeight,
+    );
   }
 
   // 技巧球道：兩根短柱（短牆）之間
@@ -143,7 +150,14 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
     add(`skill-post-${tag}`, 'skill', [x, sk.topZ], [x, sk.bottomZ], sk.postRadius * 2, sk.postHeight);
     // 上方喇叭口：往外上方斜出，接住從頂部弧線落下、落點略偏的球
     if (sk.funnelSpread > 0) {
-      add(`skill-funnel-${tag}`, 'skill', [x + sgn * sk.funnelSpread, sk.topZ - sk.funnelRise], [x, sk.topZ], sk.postRadius * 2, sk.postHeight);
+      add(
+        `skill-funnel-${tag}`,
+        'skill',
+        [x + sgn * sk.funnelSpread, sk.topZ - sk.funnelRise],
+        [x, sk.topZ],
+        sk.postRadius * 2,
+        sk.postHeight,
+      );
     }
   }
 
@@ -236,10 +250,20 @@ function targetGuard(kind: string, pos: Vec2, yaw: number, cfg: TableConfig): Ve
   const h = t.guardDepth;
   const e = t.guardOuterExtend;
   let local: [number, number][];
-  if (kind === 'split') local = [[-w, -d], [w, -d], [0, -d - h]];
+  if (kind === 'split')
+    local = [
+      [-w, -d],
+      [w, -d],
+      [0, -d - h],
+    ];
   else {
     const s = kind === 'toRight' ? -1 : 1; // 高的一端（靠護欄那側）
-    local = [[s * (w + e), d], [s * (w + e), -d - h], [-s * w, -d], [s * w, d]];
+    local = [
+      [s * (w + e), d],
+      [s * (w + e), -d - h],
+      [-s * w, -d],
+      [s * w, d],
+    ];
   }
   const c = Math.cos(yaw);
   const sn = Math.sin(yaw);

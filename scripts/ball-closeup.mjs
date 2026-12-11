@@ -16,9 +16,13 @@ const pt = await p.evaluate(() => {
   const [m] = v.balls.values();
   if (!m) return null;
   const w = m.getWorldPosition(m.position.clone()).project(v.camera);
-  return { x: (w.x + 1) / 2 * innerWidth, y: (1 - w.y) / 2 * innerHeight };
+  return { x: ((w.x + 1) / 2) * innerWidth, y: ((1 - w.y) / 2) * innerHeight };
 });
 await p.screenshot({ path: `${pre}-full.png` });
-if (pt) await p.screenshot({ path: `${pre}-zoom.png`, clip: { x: Math.max(0, pt.x - 140), y: Math.max(0, pt.y - 100), width: 280, height: 200 } });
+if (pt)
+  await p.screenshot({
+    path: `${pre}-zoom.png`,
+    clip: { x: Math.max(0, pt.x - 140), y: Math.max(0, pt.y - 100), width: 280, height: 200 },
+  });
 console.log('saved', pre, pt);
 await b.close();

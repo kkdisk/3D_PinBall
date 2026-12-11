@@ -86,7 +86,7 @@ async function runUntil(page, cond, maxSec) {
     },
     { src: cond.toString(), maxSec },
   );
-  await sleep(300); // 讓分數列跟上一幀
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   return st(page);
 }
 async function open(page) {
@@ -123,8 +123,11 @@ async function desktop(browser, channel) {
   s = await runUntil(page, (g) => g.rules.stats.ballSaves === 1 && !!g.sim.readyBall, 5);
   if (!(s.stats.ballSaves === 1 && s.phase === 'ready')) s = null;
   await page.screenshot({ path: `test-results/m3-${channel}-01-ball-save.png` });
-  check('保護中落球 → 不扣球輪、回到待發、只保護一次', !!s && s.ball === 1 && s.stats.ballsLost === 0 && !s.saveActive,
-    s ? `ball=${s.ball} saves=${s.stats.ballSaves} lost=${s.stats.ballsLost}` : '逾時');
+  check(
+    '保護中落球 → 不扣球輪、回到待發、只保護一次',
+    !!s && s.ball === 1 && s.stats.ballsLost === 0 && !s.saveActive,
+    s ? `ball=${s.ball} saves=${s.stats.ballSaves} lost=${s.stats.ballsLost}` : '逾時',
+  );
 
   // --- 任務 1：左右高架各一次（高架測試球 4、5）---
   await page.evaluate(() => window.__gs.action('rampLeft')); // 同 4 鍵
@@ -133,8 +136,11 @@ async function desktop(browser, channel) {
   await runUntil(page, (g) => g.rules.missionsDone >= 1, 10);
   s = await waitFor(page, (x) => x.missionsDone >= 1 && x.hud.includes('結算 ×2'), 10000);
   await page.screenshot({ path: `test-results/m3-${channel}-02-mission.png` });
-  check('左右高架各完成一次 → 任務完成、結算 ×2、換下一個任務', !!s && s.bonusX === 2 && s.hud.includes('結算 ×2') && s.hud.includes('彈跳柱 10 次'),
-    s ? s.hud : '逾時');
+  check(
+    '左右高架各完成一次 → 任務完成、結算 ×2、換下一個任務',
+    !!s && s.bonusX === 2 && s.hud.includes('結算 ×2') && s.hud.includes('彈跳柱 10 次'),
+    s ? s.hud : '逾時',
+  );
 
   // --- 任務 2 完成 → 加球（彈跳柱 10 次：直接餵事件，只驗畫面與流程）---
   s = await page.evaluate(() => {
@@ -168,25 +174,37 @@ async function desktop(browser, channel) {
   await page.keyboard.up('ArrowLeft');
   s = lockState;
   const warned = s.stats.tiltWarnings;
-  check('連續搖檯 → 先警告再 TILT，狀態列顯示', s.tilted && warned === 2 && s.hud.includes('TILT'), `warnings=${warned} tilted=${s.tilted} | ${s.hud}`);
+  check(
+    '連續搖檯 → 先警告再 TILT，狀態列顯示',
+    s.tilted && warned === 2 && s.hud.includes('TILT'),
+    `warnings=${warned} tilted=${s.tilted} | ${s.hud}`,
+  );
   await page.screenshot({ path: `test-results/m3-${channel}-03-tilt.png` });
-  check('TILT 中：按住擋板不動、搖檯無效',
+  check(
+    'TILT 中：按住擋板不動、搖檯無效',
     lockState.tilted && lockState.pressed[0] === false && afterNudge.tilted && afterNudge.nudges === nudgesBefore,
-    `tilted=${lockState.tilted}/${afterNudge.tilted} pressed=${lockState.pressed[0]} nudges ${nudgesBefore}→${afterNudge.nudges}`);
+    `tilted=${lockState.tilted}/${afterNudge.tilted} pressed=${lockState.pressed[0]} nudges ${nudgesBefore}→${afterNudge.nudges}`,
+  );
   const ball0 = s.ball;
   const score0 = s.score;
   s = await runUntil(page, (g) => !!g.sim.readyBall && g.rules.ball > 1 && !g.rules.tilted, 10);
   if (!(s.ball === ball0 + 1 && s.phase === 'ready')) s = null;
-  check('TILT 的球落下 → 扣一球、沒有結算、下一球恢復正常', !!s && !s.tilted && s.lastBonus?.tilted === true && s.score === score0,
-    s ? `ball=${s.ball} lastBonus=${JSON.stringify(s.lastBonus)} score ${score0}→${s.score}` : '逾時');
+  check(
+    'TILT 的球落下 → 扣一球、沒有結算、下一球恢復正常',
+    !!s && !s.tilted && s.lastBonus?.tilted === true && s.score === score0,
+    s ? `ball=${s.ball} lastBonus=${JSON.stringify(s.lastBonus)} score ${score0}→${s.score}` : '逾時',
+  );
 
   // --- 一般落球有結算：高架測試球完成一趟後落下（devPlace 不觸發球保護）---
   await page.evaluate(() => window.__gs.action('rampLeft')); // 同 4 鍵
   const target = ball0 + 2;
   s = await runUntil(page, new Function('g', `return g.rules.ball === ${target} && !!g.sim.readyBall`), 15);
   if (!(s.ball === target && s.phase === 'ready')) s = null;
-  check('一般落球 → 球輪結算（次數 × 加分 × 倍率）加到分數', !!s && s.lastBonus && !s.lastBonus.tilted && s.lastBonus.total > 0 && s.lastBonus.x === 3,
-    s ? JSON.stringify(s.lastBonus) : '逾時');
+  check(
+    '一般落球 → 球輪結算（次數 × 加分 × 倍率）加到分數',
+    !!s && s.lastBonus && !s.lastBonus.tilted && s.lastBonus.total > 0 && s.lastBonus.x === 3,
+    s ? JSON.stringify(s.lastBonus) : '逾時',
+  );
 
   // --- 打完：結束畫面有本局摘要 ---
   await page.evaluate(() => {
@@ -197,7 +215,11 @@ async function desktop(browser, channel) {
   if (s.state !== 'gameOver') s = null;
   const overText = await page.evaluate(() => document.getElementById('over').textContent.replace(/\s+/g, ' '));
   await page.screenshot({ path: `test-results/m3-${channel}-04-game-over.png` });
-  check('結束畫面顯示任務數、結算總分、最多連續、加球', !!s && /任務 \d+/.test(overText) && overText.includes('結算 +') && overText.includes('加球 1'), overText.trim());
+  check(
+    '結束畫面顯示任務數、結算總分、最多連續、加球',
+    !!s && /任務 \d+/.test(overText) && overText.includes('結算 +') && overText.includes('加球 1'),
+    overText.trim(),
+  );
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }
@@ -223,11 +245,20 @@ async function phone(browser, channel) {
     const r = window.__gs.view.tableScreenRect();
     const sc = document.getElementById('score').getBoundingClientRect();
     const status = document.querySelector('#score .status')?.getBoundingClientRect();
-    return { r, sb: sc.bottom, status: status ? { top: status.top, bottom: status.bottom, w: status.width } : null, w: innerWidth, h: innerHeight };
+    return {
+      r,
+      sb: sc.bottom,
+      status: status ? { top: status.top, bottom: status.bottom, w: status.width } : null,
+      w: innerWidth,
+      h: innerHeight,
+    };
   });
   check('直向：狀態列可見、在螢幕內', !!L.status && L.status.bottom <= L.sb && L.status.w <= L.w, JSON.stringify(L.status));
-  check('直向：狀態列變長後桌面仍在分數列下方、畫面內', L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
-    `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`);
+  check(
+    '直向：狀態列變長後桌面仍在分數列下方、畫面內',
+    L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
+    `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`,
+  );
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }

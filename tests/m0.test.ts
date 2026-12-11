@@ -251,10 +251,7 @@ describe('高速球：不穿牆、不穿擋板、不卡死', () => {
       const len = Math.hypot(...s.dir);
       // hold：先舉起並在前 0.6 秒按住；swing：球接近擋板區才按下（擊球瞬間擋板正在轉）
       if (s.flip === 'hold') stepFor(sim, 0.1, { left: true, right: true, launch: false });
-      sim.placeInPlay(
-        { x: s.pos[0], y: tableConfig.ball.radius, z: s.pos[1] },
-        { x: (s.dir[0] / len) * V, y: 0, z: (s.dir[1] / len) * V },
-      );
+      sim.placeInPlay({ x: s.pos[0], y: tableConfig.ball.radius, z: s.pos[1] }, { x: (s.dir[0] / len) * V, y: 0, z: (s.dir[1] / len) * V });
       let maxSpeed = 0;
       const n = Math.round(3 / sim.dt);
       for (let i = 0; i < n; i++) {

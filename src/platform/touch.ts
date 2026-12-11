@@ -31,26 +31,32 @@ export function attachTouch(
   };
   if (coarse) hooks.onActivate?.();
 
-  const down = (zoneOf: (e: PointerEvent) => TouchZone, isControl = false) => (e: PointerEvent) => {
-    // 畫面上其他互動元素（結束卡片、靜音鈕等）不吃；發球鍵本身例外
-    if (!isControl && (e.target as HTMLElement).closest('button, a, .card')) return;
-    e.preventDefault();
-    if (e.pointerType === 'touch') activate();
-    hooks.onGesture?.();
-    try {
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    } catch {
-      // 合成事件沒有真的指標時會丟例外，忽略
-    }
-    input.pointerDown(e.pointerId, zoneOf(e));
-  };
+  const down =
+    (zoneOf: (e: PointerEvent) => TouchZone, isControl = false) =>
+    (e: PointerEvent) => {
+      // 畫面上其他互動元素（結束卡片、靜音鈕等）不吃；發球鍵本身例外
+      if (!isControl && (e.target as HTMLElement).closest('button, a, .card')) return;
+      e.preventDefault();
+      if (e.pointerType === 'touch') activate();
+      hooks.onGesture?.();
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // 合成事件沒有真的指標時會丟例外，忽略
+      }
+      input.pointerDown(e.pointerId, zoneOf(e));
+    };
   const up = (e: PointerEvent) => input.pointerUp(e.pointerId);
 
-  on(els.surface, 'pointerdown', down((e) => {
-    const rect = els.surface.getBoundingClientRect();
-    const width = rect.width || window.innerWidth;
-    return e.clientX - rect.left < width / 2 ? 'left' : 'right';
-  }));
+  on(
+    els.surface,
+    'pointerdown',
+    down((e) => {
+      const rect = els.surface.getBoundingClientRect();
+      const width = rect.width || window.innerWidth;
+      return e.clientX - rect.left < width / 2 ? 'left' : 'right';
+    }),
+  );
   on(els.launch, 'pointerdown', (e) => {
     e.stopPropagation();
     down(() => 'launch', true)(e);

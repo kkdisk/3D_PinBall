@@ -109,8 +109,11 @@ async function desktop(browser, channel) {
   await runUntil(page, () => false, 0.1);
   await page.screenshot({ path: `test-results/m4-${channel}-01-spinner.png` });
   const s2 = await st(page);
-  check('球往上穿過轉輪 → 轉輪計分、轉片在轉', !!s && s.stats.spins > 0 && s.score >= s.stats.spins * 30 && s2.turns !== 0 && s2.turns !== turns0,
-    s ? `spins=${s.stats.spins} score=${s.score} turns ${turns0.toFixed(2)}→${s2.turns.toFixed(2)}` : '逾時');
+  check(
+    '球往上穿過轉輪 → 轉輪計分、轉片在轉',
+    !!s && s.stats.spins > 0 && s.score >= s.stats.spins * 30 && s2.turns !== 0 && s2.turns !== turns0,
+    s ? `spins=${s.stats.spins} score=${s.score} turns ${turns0.toFixed(2)}→${s2.turns.toFixed(2)}` : '逾時',
+  );
 
   // --- 鎖球 ---
   await page.keyboard.press('KeyK');
@@ -122,8 +125,11 @@ async function desktop(browser, channel) {
   const lockOk = s.locked === 1 && !s.lockLit;
   s = await runUntil(page, (g) => !!g.sim.readyBall && g.sim.balls.length === 1, 5);
   if (!(s.phase === 'ready' && s.balls === 1)) s = null;
-  check('鎖球燈亮時完成左環形高架 → 鎖住 1 顆、燈熄、送新球到發射道、不扣球', lockOk && !!s && s.ball === 1 && s.stats.ballsLost === 0,
-    s ? `locked=${s.locked} phase=${s.phase} ball=${s.ball} drains=${s.drains}` : '逾時');
+  check(
+    '鎖球燈亮時完成左環形高架 → 鎖住 1 顆、燈熄、送新球到發射道、不扣球',
+    lockOk && !!s && s.ball === 1 && s.stats.ballsLost === 0,
+    s ? `locked=${s.locked} phase=${s.phase} ball=${s.ball} drains=${s.drains}` : '逾時',
+  );
 
   // --- 三球 ---
   const d0 = (await st(page)).drains;
@@ -133,12 +139,18 @@ async function desktop(browser, channel) {
   s = await runUntil(page, (g) => g.sim.balls.filter((b) => b.phase === 'play').length === 3, 10);
   if (s.inPlay !== 3) s = null;
   await page.screenshot({ path: `test-results/m4-${channel}-03-three-ball.png` });
-  check('第 2 次鎖球 → 三球：三顆在檯、倍率 ×3、分數列顯示三球', !!s && s.mbBalls === 3 && s.mult === 3 && s.hud.includes('三球 ×3'),
-    s ? `inPlay=${s.inPlay} mult=${s.mult} | ${s.hud}` : '逾時');
+  check(
+    '第 2 次鎖球 → 三球：三顆在檯、倍率 ×3、分數列顯示三球',
+    !!s && s.mbBalls === 3 && s.mult === 3 && s.hud.includes('三球 ×3'),
+    s ? `inPlay=${s.inPlay} mult=${s.mult} | ${s.hud}` : '逾時',
+  );
   s = await runUntil(page, (g) => g.rules.ball === 2 && !!g.sim.readyBall, 40);
   if (!(s.ball === 2 && s.phase === 'ready')) s = null;
-  check('三顆依序落下 → 只扣一個球輪', !!s && s.drains - d0 === 3 && s.stats.ballsLost === 1 && !s.multiball,
-    s ? `drains+${s.drains - d0} lost=${s.stats.ballsLost}` : '逾時');
+  check(
+    '三顆依序落下 → 只扣一個球輪',
+    !!s && s.drains - d0 === 3 && s.stats.ballsLost === 1 && !s.multiball,
+    s ? `drains+${s.drains - d0} lost=${s.stats.ballsLost}` : '逾時',
+  );
 
   // --- 重力風暴 ---
   await page.keyboard.press('KeyG');
@@ -146,7 +158,11 @@ async function desktop(browser, channel) {
   await page.evaluate(() => window.__gs.action('feedLeft')); // 同 6 鍵：內回球道送一顆球，讓畫面有球
   await runUntil(page, () => false, 0.3);
   await page.screenshot({ path: `test-results/m4-${channel}-04-wizard.png` });
-  check('G：重力風暴開始，狀態列顯示倒數、格線變洋紅', !!s && s.floorHex === 0xff3df0, s ? `${s.hud} floor=#${s.floorHex.toString(16)}` : '逾時');
+  check(
+    'G：重力風暴開始，狀態列顯示倒數、格線變洋紅',
+    !!s && s.floorHex === 0xff3df0,
+    s ? `${s.hud} floor=#${s.floorHex.toString(16)}` : '逾時',
+  );
   const w = await page.evaluate(() => {
     const g = window.__gs;
     const before = g.rules.score;
@@ -161,8 +177,11 @@ async function desktop(browser, channel) {
   });
   s = await runUntil(page, (g) => !g.rules.wizardActive, 3);
   if (s.wizard) s = null;
-  check('重力風暴結束 → 給獎勵、格線恢復', !!s && s.stats.wizardBonus > 0 && s.floorHex !== 0xff3df0,
-    s ? `wizardBonus=${s.stats.wizardBonus} floor=#${s.floorHex.toString(16)}` : '逾時');
+  check(
+    '重力風暴結束 → 給獎勵、格線恢復',
+    !!s && s.stats.wizardBonus > 0 && s.floorHex !== 0xff3df0,
+    s ? `wizardBonus=${s.stats.wizardBonus} floor=#${s.floorHex.toString(16)}` : '逾時',
+  );
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }
@@ -188,11 +207,21 @@ async function phone(browser, channel) {
   const L = await page.evaluate(() => {
     const r = window.__gs.view.tableScreenRect();
     const sc = document.getElementById('score').getBoundingClientRect();
-    return { r, sb: sc.bottom, sw: sc.right, w: innerWidth, h: innerHeight, hud: document.getElementById('score').textContent.replace(/\s+/g, ' ') };
+    return {
+      r,
+      sb: sc.bottom,
+      sw: sc.right,
+      w: innerWidth,
+      h: innerHeight,
+      hud: document.getElementById('score').textContent.replace(/\s+/g, ' '),
+    };
   });
   check('直向：分數列（鎖球＋三球＋風暴）在畫面內', L.sw <= L.w && L.hud.includes('重力風暴') && L.hud.includes('鎖'), L.hud.trim());
-  check('直向：桌面仍在分數列下方、畫面內', L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
-    `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`);
+  check(
+    '直向：桌面仍在分數列下方、畫面內',
+    L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
+    `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`,
+  );
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }

@@ -208,9 +208,7 @@ export class GameRules {
     if (this.tilted) return 0;
     const b = this.cfg.rules.endBonus;
     const r = this.round;
-    return (
-      r.bumper * b.bumper + r.target * b.target + r.ramp * b.ramp + r.skillShot * b.skillShot + r.spin * b.spin + r.lock * b.lock
-    );
+    return r.bumper * b.bumper + r.target * b.target + r.ramp * b.ramp + r.skillShot * b.skillShot + r.spin * b.spin + r.lock * b.lock;
   }
 
   get mission(): MissionView {

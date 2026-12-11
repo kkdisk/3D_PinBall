@@ -139,10 +139,7 @@ describe('高架：實體 3D 路面、回到預期側、上下層分離', () => 
       const done: number[] = [];
       for (const v of [120, 200, 250, 300]) {
         const sim = track(new Simulation());
-        sim.placeInPlay(
-          { x: sh.pos[0], y: cfg.ball.radius, z: sh.pos[1] },
-          { x: (sh.vel[0] / sp) * v, y: 0, z: (sh.vel[1] / sp) * v },
-        );
+        sim.placeInPlay({ x: sh.pos[0], y: cfg.ball.radius, z: sh.pos[1] }, { x: (sh.vel[0] / sp) * v, y: 0, z: (sh.vel[1] / sp) * v });
         const r = runAndTrack(sim, 6);
         if (count(r.events, 'ramp')) done.push(v);
         expect(violations(sim)).toBe(0);
@@ -179,7 +176,9 @@ describe('高架：實體 3D 路面、回到預期側、上下層分離', () => 
       sim2.placeInPlay({ x: g.x, y: g.y + cfg.ball.radius + 0.1, z: g.z }, { x: g.tx * 60, y: 0, z: g.tz * 60 });
       const graze = runAndTrack(sim2, 3);
       expect(count(graze.events, 'ramp')).toBe(0);
-      console.log(`${r.id}: reverse events ${back.events.map((e) => e.type).join(',') || '-'}; graze ${graze.events.map((e) => e.type).join(',') || '-'}`);
+      console.log(
+        `${r.id}: reverse events ${back.events.map((e) => e.type).join(',') || '-'}; graze ${graze.events.map((e) => e.type).join(',') || '-'}`,
+      );
     }
   });
 
@@ -221,7 +220,7 @@ describe('目標與彈跳柱：一次撞擊只計一次', () => {
           const p = tt >= t && tt < t + 0.35;
           return { left: feed === 'left' && p, right: feed === 'right' && p, launch: false };
         });
-        for (const e of r.events) if (e.type === 'target') (hits++, idx.add(e.index));
+        for (const e of r.events) if (e.type === 'target') hits++, idx.add(e.index);
         sim.phys.free();
         sims.pop();
       }
@@ -328,7 +327,9 @@ describe('搖檯', () => {
       sim.step({ left: phase < 0.3, right: phase > 0.45 && phase < 0.75, launch: false });
     }
     const c = sim.counters;
-    console.log(`nudge stress: nudges ${c.nudges}, drains ${c.drains}, ramps ${c.rampCompletions}, violations ${JSON.stringify(sim.violations())}`);
+    console.log(
+      `nudge stress: nudges ${c.nudges}, drains ${c.drains}, ramps ${c.rampCompletions}, violations ${JSON.stringify(sim.violations())}`,
+    );
     expect(c.nudges).toBeGreaterThan(40);
     expect(c.tunnels + c.penetrations + c.escapes + c.layerHits).toBe(0);
   });
@@ -377,7 +378,9 @@ describe('雙球（實際物理流程）', () => {
       if (game.rules.ball === 2 && game.sim.readyBall) break;
     }
     const st = game.rules.stats;
-    console.log(`multiball: starts ${st.multiballStarts}, max balls ${maxBalls}, ramp +${rampScore}, ballsLost ${st.ballsLost}, ball ${game.rules.ball}, score ${game.rules.score}`);
+    console.log(
+      `multiball: starts ${st.multiballStarts}, max balls ${maxBalls}, ramp +${rampScore}, ballsLost ${st.ballsLost}, ball ${game.rules.ball}, score ${game.rules.score}`,
+    );
     expect(st.multiballStarts).toBe(1);
     expect(rampScore).toBe(cfg.rules.scores.ramp); // 啟動那一次右坡 ×1
     expect(maxBalls).toBe(2);

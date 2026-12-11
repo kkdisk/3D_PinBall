@@ -34,16 +34,7 @@ export type GameEvent =
   | { type: 'enterPlay'; ball: number }
   | { type: 'drain'; ball: number; escaped: boolean };
 
-export type SimEventType =
-  | GameEvent['type']
-  | 'exit-lane'
-  | 'serve'
-  | 'release'
-  | 'tunnel'
-  | 'penetration'
-  | 'escape'
-  | 'stuck'
-  | 'layer';
+export type SimEventType = GameEvent['type'] | 'exit-lane' | 'serve' | 'release' | 'tunnel' | 'penetration' | 'escape' | 'stuck' | 'layer';
 
 export interface SimEvent {
   type: SimEventType;
@@ -131,6 +122,8 @@ export class Simulation {
     spins: 0,
   };
   events: SimEvent[] = [];
+  /** 獨立違規紀錄（不受 events 400 筆上限截斷），附帶全域事件序號 */
+  readonly violationLog: (SimEvent & { seq: number })[] = [];
   /** 轉輪目前的角速度（圈/秒，畫面用；正＝往上轉） */
   spinnerRate = 0;
   /** 轉輪累計角度（圈，畫面用） */
@@ -144,6 +137,7 @@ export class Simulation {
 
   private gameEvents: GameEvent[] = [];
   private nextBallId = 1;
+  private eventSeq = 0;
   private prevLaunchHeld = false;
   prevFlipperAngles: [number, number];
 
@@ -189,18 +183,31 @@ export class Simulation {
     return e;
   }
 
+  get totalEvents(): number {
+    return this.eventSeq;
+  }
+
   private emit(e: GameEvent) {
     this.gameEvents.push(e);
     this.log(e.type, e.ball);
   }
 
   private log(type: SimEventType, ball?: number, detail?: string) {
-    this.events.push({ type, t: this.time, ball, detail });
+    const seq = this.eventSeq++;
+    const ev: SimEvent = { type, t: this.time, ball, detail };
+    this.events.push(ev);
     if (this.events.length > 400) this.events.splice(0, this.events.length - 400);
+    if (VIOLATION_TYPES.includes(type)) {
+      this.violationLog.push({ ...ev, seq });
+    }
   }
 
   violations(since = 0): SimEvent[] {
-    return this.events.slice(since).filter((e) => VIOLATION_TYPES.includes(e.type));
+    const out: SimEvent[] = [];
+    for (const e of this.violationLog) {
+      if (e.seq >= since) out.push({ type: e.type, t: e.t, ball: e.ball, detail: e.detail });
+    }
+    return out;
   }
 
   /** 發射速度（由蓄力 0..1 換算） */
@@ -663,10 +670,7 @@ function toLocal(p: V3, pivot: readonly [number, number], angle: number): { u: n
   return { u: dx * c + dz * s, v: -dx * s + dz * c };
 }
 
-export function segmentsIntersect(
-  ax: number, az: number, bx: number, bz: number,
-  cx: number, cz: number, dx: number, dz: number,
-): boolean {
+export function segmentsIntersect(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number): boolean {
   const d1 = cross(cx, cz, dx, dz, ax, az);
   const d2 = cross(cx, cz, dx, dz, bx, bz);
   const d3 = cross(ax, az, bx, bz, cx, cz);

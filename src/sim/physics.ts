@@ -4,14 +4,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { deg, tableConfig, type TableConfig } from '../tableConfig';
-import {
-  buildTableGeometry,
-  flipperHullPoints,
-  segmentYaw,
-  wallLayer,
-  type TableGeometry,
-  type WallSegment,
-} from '../tableGeometry';
+import { buildTableGeometry, flipperHullPoints, segmentYaw, wallLayer, type TableGeometry, type WallSegment } from '../tableGeometry';
 
 let rapierReady: Promise<void> | null = null;
 /** 載入 Rapier WASM（只會執行一次） */
@@ -22,17 +15,7 @@ export function initRapier(): Promise<void> {
 
 export type V3 = { x: number; y: number; z: number };
 
-export type ColliderKind =
-  | 'floor'
-  | 'glass'
-  | 'wall'
-  | 'gate'
-  | 'bumper'
-  | 'target'
-  | 'flipper'
-  | 'splitter'
-  | 'ramp'
-  | 'ball';
+export type ColliderKind = 'floor' | 'glass' | 'wall' | 'gate' | 'bumper' | 'target' | 'flipper' | 'splitter' | 'ramp' | 'ball';
 
 export interface ColliderInfo {
   kind: ColliderKind;
@@ -67,10 +50,10 @@ export class PhysicsWorld {
     this.world.timestep = cfg.physics.fixedDt;
     this.world.lengthUnit = cfg.units.unitsPerMeter;
     this.world.numSolverIterations = cfg.physics.solverIterations;
-    this.world.integrationParameters.normalizedPredictionDistance =
-      cfg.physics.predictionDistance / cfg.units.unitsPerMeter;
+    this.world.integrationParameters.normalizedPredictionDistance = cfg.physics.predictionDistance / cfg.units.unitsPerMeter;
 
-    const fixed = (this.fixed = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()));
+    const fixed = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.fixed = fixed;
     const wm = cfg.wallMaterial;
     const reg = (c: RAPIER.Collider, info: ColliderInfo) => {
       this.info.set(c.handle, info);
@@ -88,7 +71,10 @@ export class PhysicsWorld {
     );
     reg(
       this.world.createCollider(
-        RAPIER.ColliderDesc.cuboid(ext.x, 1, ext.z).setTranslation(0, cfg.table.glassHeight + 1, 0).setFriction(0).setRestitution(0.1),
+        RAPIER.ColliderDesc.cuboid(ext.x, 1, ext.z)
+          .setTranslation(0, cfg.table.glassHeight + 1, 0)
+          .setFriction(0)
+          .setRestitution(0.1),
         fixed,
       ),
       { kind: 'glass', id: 'glass', index: 0, layer: 'both' },
@@ -113,7 +99,7 @@ export class PhysicsWorld {
     this.gateCollider = makeWall(g.gate, false);
 
     // 彈跳柱
-    g.bumpers.forEach((b, i) =>
+    g.bumpers.forEach((b, i) => {
       reg(
         this.world.createCollider(
           RAPIER.ColliderDesc.cylinder(b.height / 2, b.radius)
@@ -123,11 +109,11 @@ export class PhysicsWorld {
           fixed,
         ),
         { kind: 'bumper', id: `bumper-${i}`, index: i, layer: 'lower' },
-      ),
-    );
+      );
+    });
 
     // 亮燈目標
-    g.targets.forEach((t, i) =>
+    g.targets.forEach((t, i) => {
       reg(
         this.world.createCollider(
           RAPIER.ColliderDesc.cuboid(t.width / 2, t.height / 2, t.depth / 2)
@@ -138,8 +124,8 @@ export class PhysicsWorld {
           fixed,
         ),
         { kind: 'target', id: `target-${i}`, index: i, layer: 'lower' },
-      ),
-    );
+      );
+    });
     // 目標背後斜擋（避免從上方掉下來的球卡在目標背面或目標與護欄之間）
     g.targets.forEach((t, i) => {
       const pts: number[] = [];
@@ -198,16 +184,16 @@ export class PhysicsWorld {
     // 擋板：運動學剛體（位置驅動），角度由 Simulation 限速推進
     g.flippers.forEach((spec, i) => {
       const body = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.kinematicPositionBased()
-          .setTranslation(spec.pivot[0], 0, spec.pivot[1])
-          .setRotation(yawQuat(-spec.restAngle)),
+        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spec.pivot[0], 0, spec.pivot[1]).setRotation(yawQuat(-spec.restAngle)),
       );
       const hull = RAPIER.ColliderDesc.convexHull(flipperHullPoints(spec));
       if (!hull) throw new Error('flipper hull failed');
-      const col = reg(
-        this.world.createCollider(hull.setFriction(cfg.flipper.friction).setRestitution(cfg.flipper.restitution), body),
-        { kind: 'flipper', id: `flipper-${spec.side}`, index: i, layer: 'lower' },
-      );
+      const col = reg(this.world.createCollider(hull.setFriction(cfg.flipper.friction).setRestitution(cfg.flipper.restitution), body), {
+        kind: 'flipper',
+        id: `flipper-${spec.side}`,
+        index: i,
+        layer: 'lower',
+      });
       this.flipperBodies.push(body);
       this.flipperColliders.push(col);
     });
@@ -226,10 +212,7 @@ export class PhysicsWorld {
         .setCanSleep(false),
     );
     const collider = this.world.createCollider(
-      RAPIER.ColliderDesc.ball(bc.radius)
-        .setDensity(bc.density)
-        .setFriction(bc.friction)
-        .setRestitution(bc.restitution),
+      RAPIER.ColliderDesc.ball(bc.radius).setDensity(bc.density).setFriction(bc.friction).setRestitution(bc.restitution),
       body,
     );
     this.info.set(collider.handle, { kind: 'ball', id: `ball-${id}`, index: id, layer: 'both' });
@@ -299,12 +282,7 @@ export class PhysicsWorld {
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) return null;
     const ray = new RAPIER.Ray(p0, { x: dx / len, y: dy / len, z: dz / len });
-    const hit = this.world.castRay(
-      ray,
-      len,
-      true,
-      RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC,
-    );
+    const hit = this.world.castRay(ray, len, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC);
     return hit ? (this.info.get(hit.collider.handle) ?? null) : null;
   }
 

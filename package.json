@@ -1,7 +1,7 @@
 {
   "name": "gravity-station",
   "private": true,
-  "version": "0.7.2",
+  "version": "0.8.0",
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
@@ -11,6 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests scripts vite.config.ts",
+    "format": "biome format --write src tests scripts vite.config.ts",
     "test": "vitest run",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:m2": "node scripts/m2-browser.mjs",
@@ -22,6 +24,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/three": "^0.187.0",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2",

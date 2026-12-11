@@ -24,6 +24,7 @@ export type SoundName =
   | 'tiltWarn'
   | 'tilt'
   | 'spinner'
+  | 'lockLit'
   | 'lock'
   | 'multiball3'
   | 'wizardStart'
@@ -202,6 +203,9 @@ export class Sfx {
         // k＝圈數比例：轉越多越亮
         this.tone('square', 900 + 500 * k, 1400 + 600 * k, 0.04, 0.12, 0, p);
         break;
+      case 'lockLit':
+        this.arp([587, 880, 1175], 0.06, 'triangle', 0.24);
+        break;
       case 'lock':
         this.arp([330, 494, 659, 988], 0.07, 'square', 0.18);
         this.burst(0.08, 1200, 0.15);
@@ -309,6 +313,8 @@ export class Sfx {
   }
 
   private arp(freqs: number[], step: number, type: OscillatorType, vol: number, pan = 0): void {
-    freqs.forEach((f, i) => this.tone(type, f, f, step * 1.8, vol, i * step, pan));
+    freqs.forEach((f, i) => {
+      this.tone(type, f, f, step * 1.8, vol, i * step, pan);
+    });
   }
 }

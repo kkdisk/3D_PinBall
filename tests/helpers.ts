@@ -1,4 +1,4 @@
-import { Simulation, type Controls } from '../src/sim/simulation';
+import type { Controls, Simulation } from '../src/sim/simulation';
 import type { FlipperSpec } from '../src/tableGeometry';
 
 export const IDLE: Controls = { left: false, right: false, launch: false };

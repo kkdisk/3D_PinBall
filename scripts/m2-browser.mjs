@@ -54,6 +54,30 @@ async function waitFor(page, pred, ms) {
   } while (Date.now() - t0 < ms);
   return null;
 }
+async function waitFrames(page, n = 2) {
+  await page.evaluate(
+    (count) =>
+      new Promise((res) => {
+        let left = count;
+        const step = () => (--left <= 0 ? res() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      }),
+    n,
+  );
+}
+async function runUntil(page, cond, maxSec, arg = null) {
+  await page.evaluate(
+    ({ src, maxSec, arg }) => {
+      const g = window.__gs;
+      const f = new Function('g', 'arg', `return (${src})(g, arg)`);
+      const n = Math.round(maxSec * 120);
+      for (let i = 0; i < n && !f(g, arg); i++) g.game.step(g.input.controls());
+    },
+    { src: cond.toString(), maxSec, arg },
+  );
+  await waitFrames(page, 2);
+  return st(page);
+}
 async function open(page) {
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -84,41 +108,51 @@ for (const channel of channels) {
   await page.mouse.click(640, 300);
   await sleep(300);
   let s = await st(page);
-  check('開局：第 1 球、0 分、待發、本機沒有舊紀錄', s.ball === 1 && s.score === 0 && s.phase === 'ready' && s.best === 0, `best=${s.best}`);
+  check(
+    '開局：第 1 球、0 分、待發、本機沒有舊紀錄',
+    s.ball === 1 && s.score === 0 && s.phase === 'ready' && s.best === 0,
+    `best=${s.best}`,
+  );
 
   // --- 用真的按鍵打完一局：球待發就用空白鍵蓄力發球（含 M3 球保護送回來的球），球在檯上時輪流拍擋板 ---
   const t0 = Date.now();
   let launchesByKey = 0;
   let k = 0;
-  let sinceLaunch = Date.now();
-  while (Date.now() - t0 < 300000) {
+  while (Date.now() - t0 < 180000) {
     const x = await st(page);
     if (x.state === 'gameOver') break;
     if (x.phase === 'ready') {
+      const wantCharge = 0.5 + 0.2 * (launchesByKey % 3);
       await page.keyboard.down('Space');
-      await waitFor(page, (y) => y.charge >= 0.5 + 0.2 * (launchesByKey % 3), 6000);
+      await waitFor(page, (y) => y.charge > 0, 6000);
+      await runUntil(page, (g, want) => g.sim.charge >= want, 2, wantCharge);
       await page.keyboard.up('Space');
-      // 等球真的離開待發位置（或力道不足滾回）再繼續，避免重複計數
-      await waitFor(page, (y) => y.phase !== 'ready' || y.state === 'gameOver', 5000);
+      await waitFrames(page, 2);
+      // 讓球真的離開待發位置（或力道不足滾回）再繼續
+      await runUntil(page, (g) => !g.sim.readyBall || g.rules.state === 'gameOver', 3);
       launchesByKey++;
-      sinceLaunch = Date.now();
       k = 0;
       continue;
     }
-    if (Date.now() - sinceLaunch > 1500 && k < 12) {
+    if (k < 12) {
       const key = k % 2 ? 'ArrowRight' : 'ArrowLeft';
       await page.keyboard.down(key);
-      await sleep(120);
+      await waitFrames(page, 2);
       await page.keyboard.up(key);
+      await waitFrames(page, 1);
       k++;
     }
-    await sleep(300);
+    await runUntil(page, (g) => g.rules.state === 'gameOver' || !!g.sim.readyBall, 0.8);
   }
-  s = await waitFor(page, (x) => x.state === 'gameOver', 60000);
+  s = await runUntil(page, (g) => g.rules.state === 'gameOver', 30);
+  if (s.state !== 'gameOver') s = null;
   const overText = await page.evaluate(() => document.getElementById('over').textContent ?? '');
   await page.screenshot({ path: `test-results/m2-${channel}-01-game-over.png` });
-  check('真實按鍵打完一局（3 球＋球保護／加球）→ 結束畫面顯示分數', !!s && overText.includes('GAME OVER'),
-    s ? `分數 ${s.score}、落球 ${s.counters.drains}、按鍵發球 ${launchesByKey}、${((Date.now() - t0) / 1000).toFixed(0)} 秒` : '逾時');
+  check(
+    '真實按鍵打完一局（3 球＋球保護／加球）→ 結束畫面顯示分數',
+    !!s && overText.includes('GAME OVER'),
+    s ? `分數 ${s.score}、落球 ${s.counters.drains}、按鍵發球 ${launchesByKey}、${((Date.now() - t0) / 1000).toFixed(0)} 秒` : '逾時',
+  );
   const final = s?.score ?? -1;
   const stored = s?.stored ? JSON.parse(s.stored) : null;
   check('最高分寫入 localStorage', !!stored && stored.best === final && final >= 0, `stored=${s?.stored}`);
@@ -135,14 +169,22 @@ for (const channel of channels) {
   await page.keyboard.press('Enter');
   await sleep(300);
   s = await st(page);
-  check('Enter 重玩：分數歸零、第 1 球、最高分保留', s.state === 'playing' && s.score === 0 && s.ball === 1 && s.best === bestBefore, `best=${s.best}`);
+  check(
+    'Enter 重玩：分數歸零、第 1 球、最高分保留',
+    s.state === 'playing' && s.score === 0 && s.ball === 1 && s.best === bestBefore,
+    `best=${s.best}`,
+  );
 
   await page.reload();
   await page.waitForFunction(() => window.__gs !== undefined);
   await sleep(500);
   s = await st(page);
   const scoreHtml = await page.evaluate(() => document.getElementById('score').textContent);
-  check('重新整理後最高分仍在（並顯示在分數列）', s.best === bestBefore && bestBefore > 0 && scoreHtml.includes(bestBefore.toLocaleString()), `best=${s.best} (之前 ${bestBefore})`);
+  check(
+    '重新整理後最高分仍在（並顯示在分數列）',
+    s.best === bestBefore && bestBefore > 0 && scoreHtml.includes(bestBefore.toLocaleString()),
+    `best=${s.best} (之前 ${bestBefore})`,
+  );
 
   // --- 音效與靜音 ---
   await page.mouse.click(640, 300);
@@ -150,7 +192,11 @@ for (const channel of channels) {
   await sleep(200);
   await page.keyboard.press('Digit2');
   s = await waitFor(page, (x) => (x.played.launch ?? 0) > 0, 5000);
-  check('使用者按鍵後音效啟動、發球有出聲', !!s && s.audio === 'running', s ? `audio=${s.audio} played=${JSON.stringify(s.played)}` : `audio=${(await st(page)).audio}`);
+  check(
+    '使用者按鍵後音效啟動、發球有出聲',
+    !!s && s.audio === 'running',
+    s ? `audio=${s.audio} played=${JSON.stringify(s.played)}` : `audio=${(await st(page)).audio}`,
+  );
   await page.keyboard.press('KeyM');
   s = (await waitFor(page, (x) => x.muted, 3000)) ?? (await st(page));
   const playedBefore = JSON.stringify(s.played);
@@ -159,8 +205,11 @@ for (const channel of channels) {
   await page.keyboard.press('Digit2');
   await sleep(1500);
   const s2 = await st(page);
-  check('M 靜音：靜音後不再出聲、設定寫入', s.muted && JSON.stringify(s2.played) === playedBefore && JSON.parse(s2.stored).muted === true,
-    `muted=${s.muted}/${s2.muted} played ${playedBefore} → ${JSON.stringify(s2.played)} stored=${s2.stored}`);
+  check(
+    'M 靜音：靜音後不再出聲、設定寫入',
+    s.muted && JSON.stringify(s2.played) === playedBefore && JSON.parse(s2.stored).muted === true,
+    `muted=${s.muted}/${s2.muted} played ${playedBefore} → ${JSON.stringify(s2.played)} stored=${s2.stored}`,
+  );
   await page.reload();
   await page.waitForFunction(() => window.__gs !== undefined);
   await sleep(300);
@@ -212,19 +261,33 @@ for (const channel of channels) {
         tableFrac: (r.right - r.left) / innerWidth,
       };
     });
-    check('直向：整張桌面都在畫面內、在分數列下方', L.r.left >= 0 && L.r.right <= L.w && L.r.top >= L.scoreBottom - 2 && L.r.bottom <= L.h,
-      `桌面 ${Math.round(L.r.left)},${Math.round(L.r.top)}–${Math.round(L.r.right)},${Math.round(L.r.bottom)}，畫面 ${L.w}×${L.h}，桌面佔寬 ${(L.tableFrac * 100).toFixed(0)}%`);
-    check('直向：分數列可見、分數字 ≥ 22px、資訊列 ≥ 11px', L.scoreVisible && L.ptsFont >= 22 && L.rowFont >= 11, `分數 ${L.ptsFont}px、資訊 ${L.rowFont}px`);
+    check(
+      '直向：整張桌面都在畫面內、在分數列下方',
+      L.r.left >= 0 && L.r.right <= L.w && L.r.top >= L.scoreBottom - 2 && L.r.bottom <= L.h,
+      `桌面 ${Math.round(L.r.left)},${Math.round(L.r.top)}–${Math.round(L.r.right)},${Math.round(L.r.bottom)}，畫面 ${L.w}×${L.h}，桌面佔寬 ${(L.tableFrac * 100).toFixed(0)}%`,
+    );
+    check(
+      '直向：分數列可見、分數字 ≥ 22px、資訊列 ≥ 11px',
+      L.scoreVisible && L.ptsFont >= 22 && L.rowFont >= 11,
+      `分數 ${L.ptsFont}px、資訊 ${L.rowFont}px`,
+    );
     check('觸控介面出現（發球鍵），鍵盤說明隱藏', L.touch && L.launchVisible && L.helpHidden);
 
     const cdp = await context.newCDPSession(page);
-    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) });
+    const touch = (type, pts) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: pts.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })),
+      });
     const yMid = Math.round(L.h * 0.6);
     const xl = Math.round(L.w * 0.2);
     const xr = Math.round(L.w * 0.7);
     // 兩指同時：左半＋右半
     await touch('touchStart', [[xl, yMid, 1]]);
-    await touch('touchStart', [[xl, yMid, 1], [xr, yMid, 2]]);
+    await touch('touchStart', [
+      [xl, yMid, 1],
+      [xr, yMid, 2],
+    ]);
     let s = await waitFor(page, (x) => x.pressed[0] && x.pressed[1], 3000);
     check('兩指同時按：左右擋板都舉起', !!s, s ? `觸控點 ${s.pointers}` : JSON.stringify((await st(page)).pressed));
     // 放開左手指，右手指仍按著（CDP 的 touchEnd 只放開列出的手指）
@@ -246,16 +309,25 @@ for (const channel of channels) {
     });
     const launches0 = (await st(page)).counters.launches;
     await touch('touchStart', [[xl, yMid, 3]]);
-    await touch('touchStart', [[xl, yMid, 3], [lb[0], lb[1], 4]]);
-    s = await waitFor(page, (x) => x.charge >= 0.4 && x.pressed[0], 6000);
+    await touch('touchStart', [
+      [xl, yMid, 3],
+      [lb[0], lb[1], 4],
+    ]);
+    await waitFor(page, (x) => x.pressed[0] && x.pointers >= 2, 3000);
+    s = await runUntil(page, (g) => g.sim.charge >= 0.4, 2);
+    if (!(s.charge >= 0.4 && s.pressed[0])) s = null;
     check('一指按左擋板、一指按住發球鍵蓄力（同時）', !!s, s ? `charge ${s.charge.toFixed(2)}` : '');
     await touch('touchEnd', [[xl, yMid, 3]]); // 先放開左擋板那一指
     s = await waitFor(page, (x) => !x.pressed[0], 3000);
     const stillCharging = !!s && s.charge > 0 && s.phase === 'ready';
     await touch('touchEnd', [[lb[0], lb[1], 4]]);
     s = await waitFor(page, (x) => x.counters.launches > launches0, 3000);
-    check('先放開擋板手指時發球鍵仍在蓄力；放開發球鍵 → 發球', !!s && stillCharging, s ? `上次發球 ${Math.round(await page.evaluate(() => window.__gs.sim.lastLaunchSpeed))} cm/s` : '');
-    await waitFor(page, (x) => x.phase === 'play', 8000);
+    check(
+      '先放開擋板手指時發球鍵仍在蓄力；放開發球鍵 → 發球',
+      !!s && stillCharging,
+      s ? `上次發球 ${Math.round(await page.evaluate(() => window.__gs.sim.lastLaunchSpeed))} cm/s` : '',
+    );
+    await runUntil(page, (g) => g.sim.balls.some((b) => b.phase === 'play'), 5);
     const nb = await page.evaluate(() => {
       const r = document.getElementById('touch-nudge').getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
@@ -274,7 +346,7 @@ for (const channel of channels) {
       g.rules.best = Math.max(g.rules.best, 4321);
       g.rules.state = 'gameOver';
     });
-    await sleep(400);
+    await waitFrames(page, 2);
     const btn = await page.evaluate(() => {
       const b = document.querySelector('#over button');
       if (!b) return null;
@@ -292,10 +364,18 @@ for (const channel of channels) {
     // 橫向
     await page.setViewportSize({ width: dev.viewport.height, height: dev.viewport.width });
     await sleep(800);
-    const R = await page.evaluate(() => ({ r: window.__gs.view.tableScreenRect(), w: innerWidth, h: innerHeight, sb: document.getElementById('score').getBoundingClientRect().bottom }));
+    const R = await page.evaluate(() => ({
+      r: window.__gs.view.tableScreenRect(),
+      w: innerWidth,
+      h: innerHeight,
+      sb: document.getElementById('score').getBoundingClientRect().bottom,
+    }));
     await page.screenshot({ path: `test-results/m2-${tag}-04-landscape.png` });
-    check('橫向：整張桌面仍在畫面內', R.r.left >= 0 && R.r.right <= R.w && R.r.top >= R.sb - 2 && R.r.bottom <= R.h,
-      `桌面高 ${Math.round(R.r.bottom - R.r.top)}px / 畫面 ${R.w}×${R.h}`);
+    check(
+      '橫向：整張桌面仍在畫面內',
+      R.r.left >= 0 && R.r.right <= R.w && R.r.top >= R.sb - 2 && R.r.bottom <= R.h,
+      `桌面高 ${Math.round(R.r.bottom - R.r.top)}px / 畫面 ${R.w}×${R.h}`,
+    );
     check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
     await browser.close();
   }

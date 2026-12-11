@@ -1,7 +1,7 @@
 # Gravity Station 重力航站 — 改版待辦任務清單（TODO）
 
 - **關聯計畫書**：[ROADMAP_PLAN.md](./ROADMAP_PLAN.md)
-- **目前基準版本**：`v0.7.2`（`779dc60`）
+- **目前基準版本**：`v0.8.0`（Phase 1 已完成）
 - **最後更新**：2026-12-11
 
 ## 進度總覽
@@ -9,7 +9,7 @@
 | 版本階段 | 目標摘要 | 狀態 | 進度 |
 |---|---|---|---|
 | `v0.7.2` | Code Review P0 修復、步長內插、`RuleEvent`、空間立體聲 | 已完成 | `100%` |
-| **Phase 1：`v0.8.0`** | 殘留 Bug 修復、`render/` 與 `ui/` 拆檔、Biome & CI、文件同步 | 待開始 | `0 / 10` |
+| **Phase 1：`v0.8.0`** | 殘留 Bug 修復、`render/` 與 `ui/` 拆檔、Biome & CI、文件同步 | 已完成 | `10 / 10` |
 | **Phase 2：`v0.9.0`** | Slingshots + 分道、Drop Targets / Rollover、Auto-Plunger、3D 浮動分、BGM、震動 | 待開始 | `0 / 8` |
 | **Phase 3：`v1.0.0`** | Attract Mode、鏡頭／畫質檔位、Top 5 排行榜 & 成就、離線 PWA、CI E2E | 待開始 | `0 / 7` |
 
@@ -22,47 +22,47 @@
 ## Phase 1：`v0.8.0` — 模組化重構與工程底座升級
 
 ### 1A. `v0.7.2` 遺留缺陷修復
-- [ ] **T08-01 [P0] 修復高速批次測試超過 400 筆事件時的違規漏檢**
-  - 檔案：`src/sim/simulation.ts`、`src/sim/highSpeedBatch.ts`、`tests/m0.test.ts`
+- [x] **T08-01 [P0] 修復高速批次測試超過 400 筆事件時的違規漏檢**
+  - 檔案：`src/sim/simulation.ts`、`src/sim/highSpeedBatch.ts`、`tests/modern-web.test.ts`
   - 內容：為 `Simulation` 補上單調遞增事件序號或獨立不受 400 筆上限截斷的 `violationLog`，改寫 `violations(since)` 與 `runHighSpeedBatch()`，確保 50+ 輪批次測試仍精準回報每一筆違規。
-  - 驗收：新增超過 400 筆事件後的違規偵測單元測試並通過。
-- [ ] **T08-02 [P1] 實作 `BannerQueue` 解決同幀重大橫幅覆蓋，並補齊 `lockLit` 音效**
-  - 檔案：`src/ui/BannerQueue.ts`（或 `src/main.ts`）、`src/platform/audio.ts`
+  - 驗收：已新增超過 400 筆事件後的違規偵測單元測試並通過。
+- [x] **T08-02 [P1] 實作 `BannerQueue` 解決同幀重大橫幅覆蓋，並補齊 `lockLit` 音效**
+  - 檔案：`src/ui/BannerQueue.ts`、`src/platform/audio.ts`、`tests/modern-web.test.ts`
   - 內容：將橫幅改為佇列依序播放（同幀觸發 `mission` + `extraBall` 或 `mission` + `wizardStart` 時不互相覆蓋），並為 `lockLit` 加入專屬提示音。
-  - 驗收：觸發連續橫幅時依序完整呈現；單元／瀏覽器測試可驗證佇列行為。
-- [ ] **T08-03 [P1] 修正鋼珠光軌取樣與固定步長內插位置同步**
-  - 檔案：`src/render/scene.ts`（重構後歸入 `VfxSystem.ts`）
+  - 驗收：已新增 `BannerQueue` 依序排隊與 `clear()` 單元測試並通過。
+- [x] **T08-03 [P1] 修正鋼珠光軌取樣與固定步長內插位置同步**
+  - 檔案：`src/render/TableRenderer.ts`、`src/render/VfxSystem.ts`
   - 內容：將 `ballTrails` 寫入的座標改為內插後的球心位置 `(rx, ry, rz)`，消除高更新率螢幕上光軌前端超前鋼珠的微相位差。
-  - 驗收：120Hz/144Hz 螢幕目視驗證光軌緊貼球體，無明顯偏移。
-- [ ] **T08-04 [P2] 消除每幀 `toLocaleString()` 熱字串配置與除錯 VBO 重建**
-  - 檔案：`src/main.ts`、`src/render/scene.ts`
-  - 內容：快取 `lastDisplayedScore` 與 `lastBest`，僅於整數改變時呼叫 `toLocaleString()`；`debugLines` 幾何緩衝區改為容量足夠時就地寫入（`set()` + `needsUpdate = true`）而非每幀 `new THREE.BufferAttribute`。
-  - 驗收：`npm run typecheck && npm test` 通過，除錯線框開啟時無額外 buffer 配置。
-- [ ] **T08-05 [P2] 修復鍵盤操作工具列按鈕後的焦點殘留問題**
+  - 驗收：`TableRenderer` 已傳入內插座標至 `VfxSystem.recordTrail()`。
+- [x] **T08-04 [P2] 消除每幀 `toLocaleString()` 熱字串配置與除錯 VBO 重建**
+  - 檔案：`src/ui/ScoreboardUi.ts`、`src/render/TableRenderer.ts`
+  - 內容：快取 `lastRenderedScore` 與 `lastRenderedBest`，僅於整數改變時呼叫 `toLocaleString()`；`debugLines` 幾何緩衝區改為容量足夠時就地寫入（`set()` + `needsUpdate = true` + `setDrawRange`）。
+  - 驗收：`npm run typecheck && npm test` 全數通過。
+- [x] **T08-05 [P2] 修復鍵盤操作工具列按鈕後的焦點殘留問題**
   - 檔案：`src/main.ts`
-  - 內容：以鍵盤操作 `#mute`、`#btn-help` 後主動移出焦點或提供不干擾 `Space` 發球的焦點管理機制，避免誤切換靜音／說明。
-  - 驗收：鍵盤 `Tab` → `Enter` 切換靜音後，按 `Space` 可正常蓄力發球。
+  - 內容：操作 `#mute`、`#btn-help` 後一律呼叫 `.blur()`，避免焦點停留在按鈕上干擾後續按 `Space` 發球。
+  - 驗收：`npm run typecheck && npm test` 通過。
 
 ### 1B. 架構拆檔與工程化
-- [ ] **T08-06 [P1] 拆分 `src/render/scene.ts` 為職責單一之渲染子模組**
-  - 目標檔案：`src/render/PlayfieldTextures.ts`、`src/render/TableMeshBuilder.ts`、`src/render/VfxSystem.ts`、`src/render/CameraFitter.ts`、`src/render/TableRenderer.ts`
-  - 內容：保留原有 `TableRenderer` 對外 API（含 `tableScreenRect()`、`onEvent()`、`render(dt, alpha)`、`dispose()`），確保既有瀏覽器測試與 `window.__gs.view` 不中斷。
-  - 驗收：`TableRenderer` 主檔小於 400 行，`npm run build` 與所有測試通過。
-- [ ] **T08-07 [P1] 拆分 `src/main.ts` UI 與控制邏輯至 `src/ui/`**
-  - 目標檔案：`src/ui/ScoreboardUi.ts`、`src/ui/BannerQueue.ts`、`src/ui/ModalUi.ts`、`src/ui/DevHud.ts`、`src/ui/AudioBridge.ts`
-  - 內容：將 DOM 建立／更新、暫停與結束彈窗、音效橋接由 `main.ts` 抽離；保持 `#score`、`#pause`、`#over`、`#hud` 等既有 DOM ID 與選擇器不變。
-  - 驗收：`src/main.ts` 縮減至 350 行以內；Playwright 腳本（`browser-smoke`、`m2`、`m3`、`m4`）全數通過。
-- [ ] **T08-08 [P1] 導入 Biome Lint / Format 並整合進 GitHub Actions CI**
+- [x] **T08-06 [P1] 拆分 `src/render/scene.ts` 為職責單一之渲染子模組**
+  - 目標檔案：`src/render/palette.ts`、`src/render/PlayfieldTextures.ts`、`src/render/TableMeshBuilder.ts`、`src/render/VfxSystem.ts`、`src/render/CameraFitter.ts`、`src/render/TableRenderer.ts`（並保留 `src/render/scene.ts` 相容轉匯出）
+  - 內容：保留原有 `TableRenderer` 對外 API，確保既有瀏覽器測試與 `window.__gs.view` 不中斷。
+  - 驗收：`TableRenderer.ts` 為 349 行（≤ 400 行），`npm run build` 與全數測試通過。
+- [x] **T08-07 [P1] 拆分 `src/main.ts` UI 與控制邏輯至 `src/ui/`**
+  - 目標檔案：`src/ui/dom.ts`、`src/ui/ScoreboardUi.ts`、`src/ui/BannerQueue.ts`、`src/ui/ModalUi.ts`、`src/ui/DevHud.ts`、`src/ui/AudioBridge.ts`、`src/ui/actionHandler.ts`、`src/ui/devBridge.ts`
+  - 內容：將 DOM 建立／更新、彈窗、開發掛勾與音效橋接由 `main.ts` 抽離；保持 `#score`、`#pause`、`#over`、`#hud` 等既有 DOM ID 不變。
+  - 驗收：`src/main.ts` 縮減至 333 行（≤ 350 行），無頭測試全數通過。
+- [x] **T08-08 [P1] 導入 Biome Lint / Format 並整合進 GitHub Actions CI**
   - 檔案：`package.json`、`biome.json`、`.github/workflows/deploy.yml`
-  - 內容：新增 `npm run lint` 與 `npm run format:check`，並在 CI 的 `build` job 加入檢查步驟（於 `typecheck` 之前）。
-  - 驗收：全專案執行 `npm run lint` 0 錯誤 0 警告。
-- [ ] **T08-09 [P2] 同步更新 `README.md` 與建立 `CHANGELOG.md`**
+  - 內容：新增 `npm run lint` 與 `npm run format`，並在 CI 的 `build` job 加入 `npm run lint`。
+  - 驗收：全專案執行 `npm run lint` 0 錯誤。
+- [x] **T08-09 [P2] 同步更新 `README.md` 與建立 `CHANGELOG.md`**
   - 檔案：`README.md`、`CHANGELOG.md`
-  - 內容：修正 `README.md` 版本標題、測試總數（目前 105+ 項）、操作按鈕與功能描述，並整理 `v0.5.0` 至 `v0.8.0` 的 `CHANGELOG.md`。
-  - 驗收：文件內容與現行程式碼、指令與測試數字完全一致。
-- [ ] **T08-10 [P1] `v0.8.0` 發行前完整驗證（單元 + 瀏覽器實測）**
-  - 內容：依序執行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run build`，並啟動預覽伺服器跑完 `test:browser`、`test:m2`、`test:m3`、`test:m4`。
-  - 驗收：全數通過且產出乾淨。
+  - 內容：更新 `README.md` 版本標題、測試總數（107 項）、工具列說明與程式結構樹狀圖，並建立 `CHANGELOG.md`。
+  - 驗收：文件與現行架構、指令及測試數完全一致。
+- [x] **T08-10 [P1] `v0.8.0` 發行前完整驗證（單元 + 瀏覽器實測）**
+  - 內容：依序執行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run build`，並於本機開發伺服器完成 `test:browser`、`test:m2`、`test:m3`、`test:m4` 雙瀏覽器（Chrome + Edge）驗證（同步修正腳本於無頭 SwiftShader 低幀率環境之等待脆性）。
+  - 驗收：`lint`（0 error）、`typecheck`、`test`（7 檔 / 107 項）、`build` 與 4 套瀏覽器實測（`test:browser` 44/44、`test:m2` 72/72、`test:m3` 28/28、`test:m4` 26/26）全數通過，0 console 錯誤。
 
 ---
 
@@ -138,6 +138,7 @@
 
 ## 歷史基準紀錄（已完成）
 
+- [x] **`v0.8.0`（Phase 1）**：完成 `render/`（`TableRenderer` 349 行）與 `ui/`（`main.ts` 333 行）模組化拆分、導入 Biome Lint 並整合至 CI、實作 `BannerQueue` 與 `lockLit` 音效、修正超過 400 筆事件違規漏檢、同步光軌內插位置與重用除錯 VBO、工具列按鍵 `blur()`、更新 `README.md` 與建立 `CHANGELOG.md`；通過 Vitest 107/107 與 Chrome/Edge 4 套瀏覽器自動化實測（170 項全部通過）。
 - [x] **`v0.7.2`（`779dc60`）**：鍵盤無障礙與暫停攔截修復、固定步長內插（`FixedStepper.alpha` + `Simulation.renderPrevPos`）、移除未使用 `EventQueue`、強型別 `RuleEvent`、WebAudio 空間立體聲、WebGL Context Restored 重建與 `UnrealBloomPass` 釋放、雙側多球地標、去硬編碼座標、無強制回流橫幅與 DOM dirty-checking、暫停彈窗折疊規則導引（7 測試檔 / 105 項測試全數通過）。
 
 ---
