@@ -1,0 +1,147 @@
+# Gravity Station 重力航站 — 改版待辦任務清單（TODO）
+
+- **關聯計畫書**：[ROADMAP_PLAN.md](./ROADMAP_PLAN.md)
+- **目前基準版本**：`v0.7.2`（`779dc60`）
+- **最後更新**：2026-12-11
+
+## 進度總覽
+
+| 版本階段 | 目標摘要 | 狀態 | 進度 |
+|---|---|---|---|
+| `v0.7.2` | Code Review P0 修復、步長內插、`RuleEvent`、空間立體聲 | 已完成 | `100%` |
+| **Phase 1：`v0.8.0`** | 殘留 Bug 修復、`render/` 與 `ui/` 拆檔、Biome & CI、文件同步 | 待開始 | `0 / 10` |
+| **Phase 2：`v0.9.0`** | Slingshots + 分道、Drop Targets / Rollover、Auto-Plunger、3D 浮動分、BGM、震動 | 待開始 | `0 / 8` |
+| **Phase 3：`v1.0.0`** | Attract Mode、鏡頭／畫質檔位、Top 5 排行榜 & 成就、離線 PWA、CI E2E | 待開始 | `0 / 7` |
+
+### 狀態與優先級圖例
+- `[ ]` 待辦　`[/]` 進行中　`[x]` 已完成　`[-]` 取消／延後
+- **P0**：阻斷或正確性缺陷（優先處理）｜**P1**：效能、架構與核心玩法｜**P2**：產品打磨與體驗升級
+
+---
+
+## Phase 1：`v0.8.0` — 模組化重構與工程底座升級
+
+### 1A. `v0.7.2` 遺留缺陷修復
+- [ ] **T08-01 [P0] 修復高速批次測試超過 400 筆事件時的違規漏檢**
+  - 檔案：`src/sim/simulation.ts`、`src/sim/highSpeedBatch.ts`、`tests/m0.test.ts`
+  - 內容：為 `Simulation` 補上單調遞增事件序號或獨立不受 400 筆上限截斷的 `violationLog`，改寫 `violations(since)` 與 `runHighSpeedBatch()`，確保 50+ 輪批次測試仍精準回報每一筆違規。
+  - 驗收：新增超過 400 筆事件後的違規偵測單元測試並通過。
+- [ ] **T08-02 [P1] 實作 `BannerQueue` 解決同幀重大橫幅覆蓋，並補齊 `lockLit` 音效**
+  - 檔案：`src/ui/BannerQueue.ts`（或 `src/main.ts`）、`src/platform/audio.ts`
+  - 內容：將橫幅改為佇列依序播放（同幀觸發 `mission` + `extraBall` 或 `mission` + `wizardStart` 時不互相覆蓋），並為 `lockLit` 加入專屬提示音。
+  - 驗收：觸發連續橫幅時依序完整呈現；單元／瀏覽器測試可驗證佇列行為。
+- [ ] **T08-03 [P1] 修正鋼珠光軌取樣與固定步長內插位置同步**
+  - 檔案：`src/render/scene.ts`（重構後歸入 `VfxSystem.ts`）
+  - 內容：將 `ballTrails` 寫入的座標改為內插後的球心位置 `(rx, ry, rz)`，消除高更新率螢幕上光軌前端超前鋼珠的微相位差。
+  - 驗收：120Hz/144Hz 螢幕目視驗證光軌緊貼球體，無明顯偏移。
+- [ ] **T08-04 [P2] 消除每幀 `toLocaleString()` 熱字串配置與除錯 VBO 重建**
+  - 檔案：`src/main.ts`、`src/render/scene.ts`
+  - 內容：快取 `lastDisplayedScore` 與 `lastBest`，僅於整數改變時呼叫 `toLocaleString()`；`debugLines` 幾何緩衝區改為容量足夠時就地寫入（`set()` + `needsUpdate = true`）而非每幀 `new THREE.BufferAttribute`。
+  - 驗收：`npm run typecheck && npm test` 通過，除錯線框開啟時無額外 buffer 配置。
+- [ ] **T08-05 [P2] 修復鍵盤操作工具列按鈕後的焦點殘留問題**
+  - 檔案：`src/main.ts`
+  - 內容：以鍵盤操作 `#mute`、`#btn-help` 後主動移出焦點或提供不干擾 `Space` 發球的焦點管理機制，避免誤切換靜音／說明。
+  - 驗收：鍵盤 `Tab` → `Enter` 切換靜音後，按 `Space` 可正常蓄力發球。
+
+### 1B. 架構拆檔與工程化
+- [ ] **T08-06 [P1] 拆分 `src/render/scene.ts` 為職責單一之渲染子模組**
+  - 目標檔案：`src/render/PlayfieldTextures.ts`、`src/render/TableMeshBuilder.ts`、`src/render/VfxSystem.ts`、`src/render/CameraFitter.ts`、`src/render/TableRenderer.ts`
+  - 內容：保留原有 `TableRenderer` 對外 API（含 `tableScreenRect()`、`onEvent()`、`render(dt, alpha)`、`dispose()`），確保既有瀏覽器測試與 `window.__gs.view` 不中斷。
+  - 驗收：`TableRenderer` 主檔小於 400 行，`npm run build` 與所有測試通過。
+- [ ] **T08-07 [P1] 拆分 `src/main.ts` UI 與控制邏輯至 `src/ui/`**
+  - 目標檔案：`src/ui/ScoreboardUi.ts`、`src/ui/BannerQueue.ts`、`src/ui/ModalUi.ts`、`src/ui/DevHud.ts`、`src/ui/AudioBridge.ts`
+  - 內容：將 DOM 建立／更新、暫停與結束彈窗、音效橋接由 `main.ts` 抽離；保持 `#score`、`#pause`、`#over`、`#hud` 等既有 DOM ID 與選擇器不變。
+  - 驗收：`src/main.ts` 縮減至 350 行以內；Playwright 腳本（`browser-smoke`、`m2`、`m3`、`m4`）全數通過。
+- [ ] **T08-08 [P1] 導入 Biome Lint / Format 並整合進 GitHub Actions CI**
+  - 檔案：`package.json`、`biome.json`、`.github/workflows/deploy.yml`
+  - 內容：新增 `npm run lint` 與 `npm run format:check`，並在 CI 的 `build` job 加入檢查步驟（於 `typecheck` 之前）。
+  - 驗收：全專案執行 `npm run lint` 0 錯誤 0 警告。
+- [ ] **T08-09 [P2] 同步更新 `README.md` 與建立 `CHANGELOG.md`**
+  - 檔案：`README.md`、`CHANGELOG.md`
+  - 內容：修正 `README.md` 版本標題、測試總數（目前 105+ 項）、操作按鈕與功能描述，並整理 `v0.5.0` 至 `v0.8.0` 的 `CHANGELOG.md`。
+  - 驗收：文件內容與現行程式碼、指令與測試數字完全一致。
+- [ ] **T08-10 [P1] `v0.8.0` 發行前完整驗證（單元 + 瀏覽器實測）**
+  - 內容：依序執行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run build`，並啟動預覽伺服器跑完 `test:browser`、`test:m2`、`test:m3`、`test:m4`。
+  - 驗收：全數通過且產出乾淨。
+
+---
+
+## Phase 2：`v0.9.0` — 經典彈珠檯機構與視聽大躍升
+
+### 2A. 檯面核心機構擴充
+- [ ] **T09-01 [P1] 設計並實作左右 Slingshots（三角主動彈射器）＋ Inlane / Outlane 分道**
+  - 檔案：`src/tableConfig.ts`、`src/tableGeometry.ts`、`src/sim/physics.ts`、`src/sim/simulation.ts`、`src/game/rules.ts`、`src/render/`、`src/platform/audio.ts`
+  - 內容：新增 Slingshot 幾何與彈性踢擊邊判定、Inlane/Outlane 分隔牆、事件 `slingshot` 計分與立體聲／火花特效；確認從內回球道及主場落下的球路流暢且不形成死角。
+  - 驗收：新增 Slingshot 彈射與分道物理測試，格點卡球搜尋維持 0 卡死。
+- [ ] **T09-02 [P1] 升級 Drop Targets（可擊倒目標組）或頂部 ABC Rollover + 擋板切燈**
+  - 檔案：`src/tableConfig.ts`、`src/tableGeometry.ts`、`src/sim/physics.ts`、`src/sim/simulation.ts`、`src/game/rules.ts`、`src/render/`
+  - 內容：實作擊中下沉與全組重置的 Drop Target（或頂部 3 通道 Rollover 搭配左右擋板移燈），整合至多球／倍率／任務規則與對應 3D 動畫。
+  - 驗收：驗證下沉後不擋球、重置時不與球重疊嵌入，且規則單元測試完整覆蓋。
+- [ ] **T09-03 [P1] 實作 Auto-Plunger（自動發球器）**
+  - 檔案：`src/sim/simulation.ts`、`src/game/game.ts`、`src/game/rules.ts`
+  - 內容：球保護救球與鎖球補球時自動以穩定力道將球射入主場，維持對局節奏；新球輪開局仍維持手動蓄力以挑戰技巧路線。
+  - 驗收：驗證自動發球不觸發技巧路線誤判，且不影響現有 M0/M1/M3/M4 測試。
+- [ ] **T09-04 [P0] Phase 2 物理安全回歸驗證（卡球搜尋 ＋ 50 連高速測試）**
+  - 檔案：`tests/m0.test.ts`、`tests/m1.test.ts`、`tests/m5.test.ts`（新增）
+  - 內容：針對新檯面執行全場網格卡球搜尋（0 卡死）、上下層隔離測試（0 `layerHits`）、高速直射測試及 50 連高速批次測試（0 穿透／嵌入／出界）。
+  - 驗收：全數通過，0 違規。
+
+### 2B. 視聽與觸覺升級
+- [ ] **T09-05 [P1] 實作 3D 世界座標漂浮分數（World-Space Floating Score）**
+  - 檔案：`src/render/`、`src/ui/`、`src/style.css`
+  - 內容：將彈跳柱、目標、Slingshot、轉輪等碰撞點 3D 座標透過相機投影至螢幕座標，於撞擊點附近顯示短暫上飄小分（遵守 `prefersReducedMotion` 與物件池數量上限）。
+  - 驗收：桌機與手機直向皆準確對齊撞擊點且無明顯 FPS 下降。
+- [ ] **T09-06 [P2] 加入程序化自適應 Synthwave BGM 與滾球底噪**
+  - 檔案：`src/platform/audio.ts`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
+  - 內容：使用 WebAudio 合成輕量太空節拍，依狀態（一般 → 多球 → 重力風暴）動態疊加音軌層，加上依球速變化的微弱滾球濾波白噪，並提供 BGM / SFX 獨立音量設定與持久化。
+  - 驗收：無 AudioContext 環境安全降級；分頁隱藏正確暫停音訊、回到前景恢復。
+- [ ] **T09-07 [P2] 加入手機觸控微震動回饋（Haptics）**
+  - 檔案：`src/platform/haptics.ts`（新增）、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
+  - 內容：透過 `navigator.vibrate` 為擋板、彈跳柱、Slingshot、搖檯、鎖球提供 8–20ms 短震動，設定彈窗新增震動開關（預設開啟、可關閉）。
+  - 驗收：不支援 `vibrate` 的桌機或 iOS 裝置安全無操作、不拋錯。
+- [ ] **T09-08 [P1] `v0.9.0` 完整測試與瀏覽器實測紀錄**
+  - 檔案：`docs/M5_實測紀錄.md`（新增）、`scripts/m5-browser.mjs`（視需要新增）
+  - 內容：跑完 Vitest 全套與瀏覽器雙端（Chrome/Edge 桌機＋手機模擬）驗證，記錄實測結果。
+
+---
+
+## Phase 3：`v1.0.0` — 正式發行版：街機儀式感、排行榜與離線 PWA
+
+- [ ] **T10-01 [P1] 實作 Attract Mode（待機燈光秀）與開局覆蓋介面**
+  - 檔案：`src/render/`、`src/ui/`、`src/main.ts`、`src/style.css`
+  - 內容：載入完成後進入霓虹波浪待機燈光秀與標題覆蓋層，顯示「開始遊戲」與最高分；點擊開局同時自然解鎖 WebAudio 音訊。
+  - 驗收：首球發射與擋板即有完整音效，且不影響自動化測試快速開局掛勾。
+- [ ] **T10-02 [P2] 實作鏡頭視角切換（固定俯視／低角沉浸／柔和微追隨）**
+  - 檔案：`src/render/CameraFitter.ts`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
+  - 內容：提供三種鏡頭模式並持久化至 `LocalPrefs`，確保直向手機在任何模式仍看清整張檯面或關鍵發球／擋板區。
+  - 驗收：各視角於桌機 16:9 與手機直向皆無裁切錯誤，且遵循 `prefersReducedMotion`。
+- [ ] **T10-03 [P1] 以三段畫質檔位（低／中／高）取代單一 Bloom 開關**
+  - 檔案：`src/render/`、`src/platform/storage.ts`、`src/ui/ModalUi.ts`
+  - 內容：統一控管 Bloom、MSAA 取樣、陰影貼圖尺寸與最大粒子／火花數，保留低 FPS 自動降檔與 `?fx=low|high` 相容性。
+  - 驗收：低階手機模式顯著降低 GPU 負載，切換檔位無記憶體洩漏。
+- [ ] **T10-04 [P2] 實作本機 Top 5 街機排行榜（3 字簽名）與成就徽章**
+  - 檔案：`src/platform/storage.ts`、`src/game/rules.ts`、`src/ui/ModalUi.ts`
+  - 內容：破紀錄進前 5 名時於結束畫面提供 3 字代號輸入與儲存；新增可檢視的成就徽章清單（技巧大師、三球制霸、風暴倖存者等），舊版 `localStorage` 資料自動相容遷移。
+  - 驗收：新增排行榜排序、容量上限、壞資料容錯與成就解鎖單元測試。
+- [ ] **T10-05 [P1] 實作離線 PWA（Service Worker + PNG 圖示 + 階段載入進度）**
+  - 檔案：`public/sw.js`（或 Vite PWA 外掛）、`public/manifest.webmanifest`、`public/icon-*.png`、`index.html`
+  - 內容：預快取應用殼與 Rapier WASM 模組支援斷網遊玩與二次開啟秒進，補齊 `apple-touch-icon` 與資源載入進度顯示。
+  - 驗收：瀏覽器 Offline 模擬下可正常載入與遊玩，Lighthouse PWA 檢查無阻塞項。
+- [ ] **T10-06 [P1] 將 Playwright 瀏覽器冒煙測試整合進 GitHub Actions CI**
+  - 檔案：`.github/workflows/deploy.yml`、`scripts/browser-smoke.mjs`
+  - 內容：於 PR 與 `main` push 時自動啟動預覽伺服器執行無頭 Chromium 冒煙測試（含手機直向驗證）並上傳失敗截圖 Artifact。
+  - 驗收：GitHub Actions 完整跑通 `lint` → `typecheck` → `test` → `build` → `browser-smoke`。
+- [ ] **T10-07 [P0] `v1.0.0` 正式發行驗收與標籤發布**
+  - 內容：全面回歸測試、Lighthouse 無障礙／效能／PWA 檢核、更新 `README.md` 與 `CHANGELOG.md`，建立 `v1.0.0` 發行標籤。
+
+---
+
+## 歷史基準紀錄（已完成）
+
+- [x] **`v0.7.2`（`779dc60`）**：鍵盤無障礙與暫停攔截修復、固定步長內插（`FixedStepper.alpha` + `Simulation.renderPrevPos`）、移除未使用 `EventQueue`、強型別 `RuleEvent`、WebAudio 空間立體聲、WebGL Context Restored 重建與 `UnrealBloomPass` 釋放、雙側多球地標、去硬編碼座標、無強制回流橫幅與 DOM dirty-checking、暫停彈窗折疊規則導引（7 測試檔 / 105 項測試全數通過）。
+
+---
+
+## 追蹤與更新規範
+1. 每開始一項任務時，將 `[ ]` 改為 `[/]`；完成並通過驗證後改為 `[x]`，同步更新頂部「進度總覽」表格的完成數與「最後更新」日期。
+2. 若實作過程發現新問題或需調整範圍，直接於對應 Phase 新增編號（如 `T08-11`）並標註優先級，不在程式碼內留下未追蹤的零散 `TODO` 註解。
