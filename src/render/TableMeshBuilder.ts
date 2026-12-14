@@ -786,15 +786,15 @@ export function updateTableVisuals(
   const guide = rules.guideState();
   const jp = rules.jackpot;
 
-  const rampGuideColor = (p: GuidePriority, baseColor: number): number =>
-    p === 'jackpot' ? C.jackpot : p === 'mission' ? C.missionGuide : baseColor;
+  const rampGuideColor = (p: GuidePriority, baseColor: number): number => (p === 'jackpot' ? C.jackpot : baseColor);
 
   const guideOpacity = (p: GuidePriority, idx: number, idleOpacity: number): number => {
     if (p === 'none') return idleOpacity;
     if (reduce) return p === 'jackpot' || p === 'lock' || p === 'multiball' ? 0.88 : 0.72;
     const speed = p === 'jackpot' ? 12 : p === 'lock' || p === 'multiball' ? 8 : 5.5;
-    const base = p === 'jackpot' ? 0.52 : p === 'lock' || p === 'multiball' ? 0.48 : 0.42;
-    return base + (1 - base) * Math.max(0, Math.sin(time * speed - idx * 1.3));
+    const base = p === 'jackpot' ? 0.52 : p === 'lock' || p === 'multiball' ? 0.48 : 0.38;
+    const peak = p === 'mission' ? 0.78 : 1;
+    return base + (peak - base) * Math.max(0, Math.sin(time * speed - idx * 1.3));
   };
 
   parts.kickbackMats.forEach((mat, i) => {
@@ -811,6 +811,7 @@ export function updateTableVisuals(
       mat.opacity = guide.kickbackNeedRecharge ? (reduce ? 0.32 : 0.22 + 0.14 * pulse) : 0.22;
     }
   });
+  const anyInPlay = sim.balls.some((b) => b.phase === 'play');
   const rampGuides: readonly GuidePriority[] = [guide.leftRamp, guide.rightRamp];
   parts.rampMats.forEach((mat, i) => {
     flashes.rampFlash[i] = Math.max(0, flashes.rampFlash[i] - frameDt);
@@ -818,22 +819,22 @@ export function updateTableVisuals(
     const gp = rampGuides[i] ?? 'none';
     const baseColor = i === 0 ? C.rampLeft : C.rampRight;
     const activeColor = rampGuideColor(gp, baseColor);
-    mat.color.setHex(activeColor);
+    mat.color.setHex(baseColor);
     mat.emissive.setHex(activeColor);
     parts.rampEdges[i].color.setHex(activeColor);
     parts.rampTubeMats[i].color.setHex(activeColor);
     parts.rampTubeMats[i].emissive.setHex(activeColor);
 
-    mat.emissiveIntensity = 0.12 + (reduce ? 0.25 : 0.9) * f;
+    mat.emissiveIntensity = 0.12 + (reduce ? 0.25 : 0.85) * f;
     parts.rampEdges[i].opacity = 0.9;
     if (gp === 'jackpot') {
-      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.55 : 0.35 + 0.55 * pulse);
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.3 : 0.2 + 0.26 * pulse);
     } else if (gp === 'lock' || gp === 'multiball') {
-      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.48 : 0.22 + 0.48 * pulse);
-    } else if (gp === 'mission') {
-      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.36 : 0.18 + 0.3 * pulse);
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.28 : 0.18 + 0.22 * pulse);
+    } else if (gp === 'mission' && anyInPlay) {
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.16 : 0.13 + 0.08 * pulse);
     }
-    parts.rampTubeMats[i].emissiveIntensity = 0.8 + mat.emissiveIntensity * 1.4;
+    parts.rampTubeMats[i].emissiveIntensity = 0.72 + mat.emissiveIntensity * 0.9;
   });
 
   const leftColor = rampGuideColor(guide.leftRamp, C.rampLeft);
