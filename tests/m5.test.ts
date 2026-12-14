@@ -5,12 +5,13 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Game } from '../src/game/game';
+import { GameRules, type RulesHost } from '../src/game/rules';
 import { Sfx } from '../src/platform/audio';
 import { Haptics } from '../src/platform/haptics';
 import { LocalPrefs, type KeyValueStore } from '../src/platform/storage';
 import { runHighSpeedBatch } from '../src/sim/highSpeedBatch';
 import { initRapier } from '../src/sim/physics';
-import { Simulation } from '../src/sim/simulation';
+import { Simulation, type GameEvent } from '../src/sim/simulation';
 import { getTableConfig, modernTableConfig as mCfg, tableConfig as cCfg } from '../src/tableConfig';
 import { IDLE, stepFor, violations } from './helpers';
 
@@ -385,5 +386,259 @@ describe('v0.9.2 倒靶與球輪', () => {
     expect(r.ball).toBe(1);
     expect(r.lights[0]).toBe(true);
     expect(game.sim.targetDropped[0]).toBe(true);
+  });
+});
+
+describe('v0.9.3 Jackpot 與動態引導燈', () => {
+  class FakeHost implements RulesHost {
+    onTable = 1;
+    inPlay = 1;
+    resetCalls: boolean[] = [];
+    ballsOnTable() {
+      return this.onTable;
+    }
+    ballsInPlay() {
+      return this.inPlay;
+    }
+    resetTargets(safe = false) {
+      this.resetCalls.push(safe);
+    }
+    scheduleServe() {}
+    releaseExtraBall() {
+      this.onTable++;
+      this.inPlay++;
+    }
+    lockBall() {}
+  }
+
+  const ev = {
+    ramp: (ramp: 'left' | 'right'): GameEvent => ({ type: 'ramp', ball: 1, ramp }),
+    target: (index: number): GameEvent => ({ type: 'target', ball: 1, index, impact: 120 }),
+    bumper: { type: 'bumper', ball: 1, index: 0 } as GameEvent,
+    drain: { type: 'drain', ball: 1, escaped: false } as GameEvent,
+    kickback: { type: 'kickback', ball: 1, side: 'left', index: 0 } as GameEvent,
+  };
+
+  it('雙球啟動進入 ramp1，左→右→整組目標依序頒發 5,000 / 10,000 / 30,000，重複高架不推進且不污染目標燈', () => {
+    const r = new GameRules(mCfg);
+    const h = new FakeHost();
+    r.lights.fill(true);
+
+    // 啟動雙球的那趟右坡照原分計，不提前領 Jackpot
+    r.handle(ev.ramp('right'), h);
+    expect(r.multiball).toBe(true);
+    expect(r.jackpot.active).toBe(true);
+    expect(r.jackpot.stage).toBe('ramp1');
+    expect(r.stats.jackpots).toBe(0);
+
+    // 階段 1：左高架 → 5,000（先等 combo 視窗過期；另完成任務 0「左右高架各一次」+3,000）
+    r.tick(mCfg.rules.combo.window + 1);
+    r.takeEvents();
+    let s = r.score;
+    r.handle(ev.ramp('left'), h);
+    expect(r.score - s).toBe(mCfg.rules.scores.ramp * 2 + 5000 + mCfg.rules.missions.reward);
+    expect(r.takeEvents().find((e) => e.type === 'jackpot')).toMatchObject({ tier: 1, points: 5000, loop: 0 });
+    expect(r.jackpot.stage).toBe('ramp2');
+    expect(r.jackpot.nextRamp).toBe('right');
+
+    // 重複再打左高架不推進階段 2
+    r.handle(ev.ramp('left'), h);
+    expect(r.jackpot.stage).toBe('ramp2');
+
+    // 階段 2：右高架 → 10,000，進入 targets 並要求安全升靶
+    r.tick(mCfg.rules.combo.window + 1);
+    r.takeEvents();
+    s = r.score;
+    r.handle(ev.ramp('right'), h);
+    expect(r.score - s).toBe(mCfg.rules.scores.ramp * 2 + 10000);
+    expect(r.takeEvents().find((e) => e.type === 'jackpot')).toMatchObject({ tier: 2, points: 10000, loop: 0 });
+    expect(r.jackpot.stage).toBe('targets');
+    expect(h.resetCalls).toEqual([true]);
+
+    // 階段 3：依序擊中 3 顆目標（可重複打同一顆，須全中才拿 Super Jackpot）
+    r.handle(ev.target(0), h);
+    r.handle(ev.target(0), h);
+    r.handle(ev.target(1), h);
+    expect(r.jackpot.targetsHit).toEqual([true, true, false]);
+    expect(r.lights.some(Boolean)).toBe(false);
+
+    r.takeEvents();
+    s = r.score;
+    r.handle(ev.target(2), h);
+    expect(r.score - s).toBe(mCfg.rules.scores.target * 2 + 30000);
+    expect(r.takeEvents().find((e) => e.type === 'jackpot')).toMatchObject({ tier: 3, points: 30000, loop: 0 });
+    expect(r.stats.jackpots).toBe(3);
+    expect(r.stats.superJackpots).toBe(1);
+    expect(r.jackpot.loop).toBe(1);
+    expect(r.jackpot.stage).toBe('ramp1');
+    expect(r.jackpot.nextReward).toBe(6000);
+    expect(r.lights.some(Boolean)).toBe(false);
+  });
+
+  it('三球啟動與迴圈 +20% 獎金累進（含上限），風暴中固定不乘風暴倍率但計入風暴基數', () => {
+    const r = new GameRules(mCfg);
+    const h = new FakeHost();
+    r.takeEvents();
+
+    // 鎖滿 2 顆啟動三球
+    r.lockLit = true;
+    r.handle(ev.ramp('left'), h);
+    r.lockLit = true;
+    r.handle(ev.ramp('left'), h);
+    expect(r.multiball).toBe(true);
+    expect(h.inPlay).toBe(3);
+    expect(r.jackpot.stage).toBe('ramp1');
+
+    // 完成第 1 輪後進入第 2 輪，並開啟重力風暴驗證不乘風暴倍率但列入 wizardScore
+    r.handle(ev.ramp('left'), h);
+    r.handle(ev.ramp('right'), h);
+    for (let i = 0; i < 3; i++) r.handle(ev.target(i), h);
+    expect(r.jackpot.loop).toBe(1);
+
+    r.tick(mCfg.rules.combo.window + 1);
+    r.devStartWizard();
+    r.takeEvents();
+    const s = r.score;
+    r.handle(ev.ramp('right'), h);
+    // 高架擊球 ×3（三球）×3（風暴）+ Jackpot 階段 1 固定 6,000（5000 * 1.2）
+    expect(r.takeEvents().find((e) => e.type === 'jackpot')).toMatchObject({ tier: 1, points: 6000, loop: 1 });
+    expect(r.score - s).toBe(mCfg.rules.scores.ramp * 9 + 6000);
+    expect(r.wizardScore).toBe(mCfg.rules.scores.ramp * 9 + 6000);
+
+    // 驗證第 30 輪仍受 maxLoopMultiplier 上限保護
+    r.handle(ev.ramp('left'), h);
+    for (let i = 0; i < 3; i++) r.handle(ev.target(i), h);
+    const maxMult = mCfg.rules.jackpot.maxLoopMultiplier;
+    for (let k = 0; k < 20; k++) {
+      r.handle(ev.ramp('left'), h);
+      r.handle(ev.ramp('right'), h);
+      for (let i = 0; i < 3; i++) r.handle(ev.target(i), h);
+    }
+    expect(r.jackpot.nextReward).toBe(Math.round(mCfg.rules.jackpot.stageScores[0] * maxMult));
+  });
+
+  it('多球結束或 TILT 清除 Jackpot 進度，TILT 期間不發 Jackpot', () => {
+    const r = new GameRules(mCfg);
+    const h = new FakeHost();
+    r.lights.fill(true);
+    r.handle(ev.ramp('right'), h);
+    r.handle(ev.ramp('left'), h);
+    expect(r.jackpot.stage).toBe('ramp2');
+
+    // 落球剩下 1 顆結束多球 → Jackpot 重置為 idle
+    h.onTable = 1;
+    h.inPlay = 1;
+    r.handle(ev.drain, h);
+    expect(r.multiball).toBe(false);
+    expect(r.jackpot.active).toBe(false);
+    expect(r.jackpot.stage).toBe('idle');
+
+    // 重新啟動雙球並進入 targets，TILT 立即重置且不給獎
+    r.lights.fill(true);
+    r.handle(ev.ramp('right'), h);
+    r.handle(ev.ramp('left'), h);
+    r.handle(ev.ramp('right'), h);
+    expect(r.jackpot.stage).toBe('targets');
+    const t = mCfg.rules.tilt;
+    for (let i = 0; i <= t.warnings + 1; i++) r.onNudge();
+    expect(r.tilted).toBe(true);
+    expect(r.jackpot.active).toBe(false);
+    const beforeTiltScore = r.score;
+    for (let i = 0; i < 3; i++) r.handle(ev.target(i), h);
+    expect(r.score).toBe(beforeTiltScore);
+  });
+
+  it('guideState() 正確輸出任務、護盾再充能、鎖球／多球與 Jackpot 優先權，TILT 全滅', () => {
+    const r = new GameRules(mCfg);
+    const h = new FakeHost();
+    // 任務 0：左右高架各一次
+    expect(r.guideState().leftRamp).toBe('mission');
+    expect(r.guideState().rightRamp).toBe('mission');
+    r.handle(ev.ramp('left'), h);
+    expect(r.guideState().leftRamp).toBe('none');
+    expect(r.guideState().rightRamp).toBe('mission');
+
+    // 完成任務 0 → 任務 1：彈跳柱 10 次
+    r.handle(ev.ramp('right'), h);
+    expect(r.guideState().bumpers).toBe('mission');
+    for (let i = 0; i < 10; i++) r.handle(ev.bumper, h);
+    // 任務 2：連續高架 ×2
+    expect(r.guideState().leftRamp).toBe('mission');
+    expect(r.guideState().rightRamp).toBe('mission');
+
+    // 護盾消耗 → rollovers 與 targets 亮起 kickback 引導
+    r.handle(ev.kickback, h);
+    expect(r.guideState().kickbackNeedRecharge).toBe(true);
+    expect(r.guideState().rollovers).toBe('kickback');
+    expect(r.guideState().targets).toBe('kickback');
+
+    // 鎖球燈亮、三燈全亮分別覆寫左右高架為 lock 與 multiball
+    r.lockLit = true;
+    r.lights.fill(true);
+    expect(r.guideState().leftRamp).toBe('lock');
+    expect(r.guideState().rightRamp).toBe('multiball');
+
+    // 進入雙球 → Jackpot 最高優先權覆蓋
+    r.handle(ev.ramp('right'), h);
+    expect(r.guideState().leftRamp).toBe('jackpot');
+    expect(r.guideState().rightRamp).toBe('jackpot');
+    r.handle(ev.ramp('right'), h);
+    expect(r.guideState().leftRamp).toBe('jackpot');
+    expect(r.guideState().rightRamp).toBe('none');
+    r.handle(ev.ramp('left'), h);
+    expect(r.guideState().targets).toBe('jackpot');
+
+    // TILT 全滅
+    const t = mCfg.rules.tilt;
+    for (let i = 0; i <= t.warnings + 1; i++) r.onNudge();
+    expect(r.guideState()).toEqual({
+      leftRamp: 'none',
+      rightRamp: 'none',
+      targets: 'none',
+      rollovers: 'none',
+      bumpers: 'none',
+      spinner: 'none',
+      kickbackNeedRecharge: false,
+    });
+  });
+
+  it('進化版物理整合：雙球期間先擊倒靶，完成兩側高架進入 targets 時安全升靶且 0 穿透，能完整領取 Super Jackpot', () => {
+    const game = trackGame(new Game(mCfg));
+    game.devLightAll();
+    const shR = mCfg.dev.rampShots.right;
+    const shL = mCfg.dev.rampShots.left;
+    // 以發射高架啟動雙球
+    game.devPlace([shR.pos[0], shR.pos[1]], [shR.vel[0], shR.vel[1]]);
+    for (let i = 0; i < 180 && !game.rules.multiball; i++) game.step();
+    expect(game.rules.multiball).toBe(true);
+    expect(game.rules.jackpot.stage).toBe('ramp1');
+
+    // 先擊倒 1 顆 Drop Target（此時還在 ramp1，尚未計入 Super Jackpot）
+    const t0 = game.sim.geom.targets[0];
+    game.sim.addBallInPlay(
+      { x: t0.x + t0.nx * 3.5, y: mCfg.ball.radius, z: t0.z + t0.nz * 3.5 },
+      { x: -t0.nx * 140, y: 0, z: -t0.nz * 140 },
+    );
+    for (let i = 0; i < 20; i++) game.step();
+    expect(game.sim.targetDropped[0]).toBe(true);
+
+    // 經由規則／模擬推進完成左、右高架進入 targets 階段 → 應觸發安全升靶且 0 違規
+    const bid = game.sim.balls[0].id;
+    game.rules.handle({ type: 'ramp', ball: bid, ramp: 'left' }, game);
+    game.rules.handle({ type: 'ramp', ball: bid, ramp: 'right' }, game);
+    for (let i = 0; i < 10; i++) game.step();
+    expect(game.rules.jackpot.stage).toBe('targets');
+    expect(game.sim.targetDropped.some(Boolean)).toBe(false);
+
+    // 逐一擊倒 3 顆直立靶領取 Super Jackpot
+    for (const t of game.sim.geom.targets) {
+      game.sim.addBallInPlay({ x: t.x + t.nx * 3.5, y: mCfg.ball.radius, z: t.z + t.nz * 3.5 }, { x: -t.nx * 140, y: 0, z: -t.nz * 140 });
+      for (let i = 0; i < 20; i++) game.step();
+    }
+    expect(game.rules.stats.superJackpots).toBe(1);
+    expect(game.rules.jackpot.loop).toBe(1);
+    expect(violations(game.sim)).toBe(0);
+    // 只保留參考檢查 shL 存在
+    expect(shL.pos.length).toBe(2);
   });
 });

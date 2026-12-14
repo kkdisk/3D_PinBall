@@ -372,11 +372,12 @@ async function main() {
     });
   }
 
-  const spawnFloatingForEvent = (e: GameEvent, points: number) => {
+  const spawnFloatingForEvent = (e: GameEvent, points: number, prefix = '') => {
     const g = game.sim.geom;
-    const emitAt = (wx: number, wy: number, wz: number, tone: FloatScoreTone) => {
-      const p = view.projectToScreen(wx, wy, wz);
-      if (p.visible) floatingScores.spawn(p.x, p.y, `+${points.toLocaleString()}`, tone, view.prefersReducedMotion);
+    const emitAt = (wx: number, wy: number, wz: number, tone: FloatScoreTone, yOffset = 0) => {
+      const p = view.projectToScreen(wx, wy + yOffset, wz);
+      const label = prefix ? `${prefix} +${points.toLocaleString()}` : `+${points.toLocaleString()}`;
+      if (p.visible) floatingScores.spawn(p.x, p.y, label, tone, view.prefersReducedMotion);
     };
     switch (e.type) {
       case 'bumper': {
@@ -386,7 +387,7 @@ async function main() {
       }
       case 'target': {
         const t = g.targets[e.index];
-        if (t) emitAt(t.x, t.height + 1.2, t.z, 'amber');
+        if (t) emitAt(t.x, t.height + 1.2, t.z, 'amber', prefix ? 1.4 : 0);
         break;
       }
       case 'slingshot': {
@@ -404,7 +405,7 @@ async function main() {
       case 'ramp': {
         const r = g.ramps.find((x) => x.id === e.ramp);
         const ex = r?.samples[r.exit.index];
-        if (ex) emitAt(ex.x, ex.y + 2, ex.z, 'cyan');
+        if (ex) emitAt(ex.x, ex.y + 2, ex.z, prefix ? 'amber' : 'cyan', prefix ? 1.8 : 0);
         break;
       }
       case 'skillShot': {
@@ -470,6 +471,10 @@ async function main() {
       }
       for (const event of ruleEvents) {
         if (event.type === 'score') spawnFloatingForEvent(event.source, event.points);
+        else if (event.type === 'jackpot') {
+          const prefix = event.tier === 3 ? 'SUPER' : event.tier === 2 ? 'DOUBLE' : 'JACKPOT';
+          spawnFloatingForEvent(event.source, event.points, prefix);
+        }
       }
 
       const ballLostThisFrame = ruleEvents.some((e) => e.type === 'ballLost' || e.type === 'gameOver');

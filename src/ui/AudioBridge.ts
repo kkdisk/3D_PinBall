@@ -123,6 +123,11 @@ export class AudioBridge {
           this.sfx.play('kickbackLit');
           onBanner(re.banner);
           break;
+        case 'jackpot':
+          this.sfx.play(re.tier === 3 ? 'superJackpot' : 'jackpot');
+          this.haptics?.pulse('major');
+          onBanner(re.banner);
+          break;
         case 'combo':
           this.sfx.play('combo', 1 + 0.15 * (re.combo - 2));
           break;

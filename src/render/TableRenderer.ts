@@ -280,6 +280,22 @@ export class TableRenderer {
     return computeTableScreenRect(this.camera, this.table, this.parts.bounds, w, h);
   }
 
+  /** 唯讀檢查目前 3D 動態引導燈顏色、透明度與減少動態模式（供測試與除錯） */
+  guideVisualSnapshot() {
+    return {
+      leftRampColor: this.parts.leftArrowMats[0]?.color.getHex() ?? 0,
+      leftRampOpacity: this.parts.leftArrowMats.map((m) => m.opacity),
+      rightRampColor: this.parts.rightArrowMats[0]?.color.getHex() ?? 0,
+      rightRampOpacity: this.parts.rightArrowMats.map((m) => m.opacity),
+      targetColors: this.parts.targetArrowMats.map((m) => m.color.getHex()),
+      targetOpacities: this.parts.targetArrowMats.map((m) => m.opacity),
+      bumperOpacities: this.parts.bumperGuideMats.map((m) => m.opacity),
+      spinnerOpacities: this.parts.spinnerArrowMats.map((m) => m.opacity),
+      rolloverOpacities: this.parts.rolloverGuideMats.map((m) => m.opacity),
+      reducedMotion: this.prefersReducedMotion,
+    };
+  }
+
   render(frameDt: number, alpha = 1): void {
     if (this.contextLost) return;
     const sim = this.game.sim;

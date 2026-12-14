@@ -293,6 +293,12 @@ body {
 #score .save .prog-fill {
   background: var(--green);
 }
+#score .jackpot {
+  color: #ffe885;
+  border-color: rgba(255, 228, 77, 0.55);
+  background: rgba(255, 200, 40, 0.16);
+  font-weight: 800;
+}
 #score .warn {
   color: #ffb07a;
   border-color: rgba(255, 154, 90, 0.45);

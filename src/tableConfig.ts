@@ -455,6 +455,17 @@ export const tableConfig = {
     },
     /** 加球：本局完成第 atMission 個任務時多給一個球輪（每局最多 maxPerGame 次） */
     extraBall: { atMission: 2, maxPerGame: 1 },
+    /**
+     * 多球 Jackpot：多球期間依序完成一側高架（5,000）→ 另一側高架（10,000）→ 整組目標（30,000，Super Jackpot）。
+     * 每完成一輪 Super Jackpot，後續輪次獎金加 loopBonusRate（+20%，上限 maxLoopMultiplier）。
+     * 多球結束、TILT 或新局時清除進度與輪次。固定獎金不乘多球／風暴倍率，但計入風暴結束獎勵基數。
+     */
+    jackpot: {
+      enabled: true,
+      stageScores: [5000, 10000, 30000] as readonly [number, number, number],
+      loopBonusRate: 0.2,
+      maxLoopMultiplier: 3,
+    },
     /** 球輪結算（倍率前）：每次彈跳柱 / 目標 / 高架 / 技巧路線的加分，再乘結算倍率；傾斜時歸零 */
     endBonus: { bumper: 20, target: 100, ramp: 300, skillShot: 200, spin: 5, lock: 500, slingshot: 25, rollover: 40 },
   },

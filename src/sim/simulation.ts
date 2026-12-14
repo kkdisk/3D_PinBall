@@ -183,6 +183,13 @@ export class Simulation {
     }
   }
 
+  /** 安全升起已擊倒的目標：若目標上方尚有球，則排入延後升靶避免嵌入 */
+  requestSafeTargetReset(): void {
+    if (!this.cfg.targets.dropEnabled || !this.targetDropped.some(Boolean)) return;
+    if (this.targetsClearOfBalls()) this.resetTargets();
+    else this.targetResetTimer = 0;
+  }
+
   get geom() {
     return this.phys.geom;
   }

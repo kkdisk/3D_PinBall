@@ -31,4 +31,6 @@ export const C = {
   outlane: 0xff4060,
   spinner: 0xc8ff3d,
   wizard: 0xff3df0,
+  jackpot: 0xffe44d,
+  missionGuide: 0x6ef7ff,
 } as const;

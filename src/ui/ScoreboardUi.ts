@@ -42,6 +42,7 @@ export class ScoreboardUi {
   private readonly statusSaveText: Text;
   private readonly statusSaveFill: HTMLElement;
   private readonly statusSaveSpan: HTMLElement;
+  private readonly statusJackpotSpan: HTMLElement;
   private readonly statusWarnSpan: HTMLElement;
   private readonly statusComboSpan: HTMLElement;
   private readonly statusPresetSpan: HTMLElement;
@@ -100,6 +101,7 @@ export class ScoreboardUi {
     this.statusSaveText = document.createTextNode('');
     this.statusSaveFill = el('span', 'prog-fill');
     this.statusSaveSpan = el('span', 'pill save hidden', [this.statusSaveText, el('span', 'prog-track', [this.statusSaveFill])]);
+    this.statusJackpotSpan = el('span', 'pill jackpot hidden');
     this.statusWarnSpan = el('span', 'pill warn hidden');
     this.statusComboSpan = el('span', 'pill combo hidden');
     this.statusPresetSpan = el('span', 'pill preset-tag');
@@ -113,6 +115,7 @@ export class ScoreboardUi {
       this.statusTiltSpan,
       this.statusMissionSpan,
       this.statusBonusSpan,
+      this.statusJackpotSpan,
       this.statusSaveSpan,
       this.statusWarnSpan,
       this.statusComboSpan,
@@ -218,6 +221,20 @@ export class ScoreboardUi {
         }
       }
       this.statusSaveSpan.classList.toggle('hidden', !normal || !r.saveActive);
+      const jp = r.jackpot;
+      this.statusJackpotSpan.classList.toggle('hidden', !playing || !jp.active);
+      if (playing && jp.active) {
+        const reward = jp.nextReward.toLocaleString();
+        const label =
+          jp.stage === 'ramp1'
+            ? `JP 任一高架 ${reward}`
+            : jp.stage === 'ramp2'
+              ? `JP ${jp.nextRamp === 'left' ? '左高架' : '右高架'} ${reward}`
+              : `SUPER 目標 ${jp.targetsHit.filter(Boolean).length}/${jp.targetsHit.length} ${reward}`;
+        setText(this.statusJackpotSpan, label);
+      } else {
+        setText(this.statusJackpotSpan, '');
+      }
       this.statusWarnSpan.classList.toggle('hidden', !normal || r.tiltWarnings <= 0);
       this.statusComboSpan.classList.toggle('hidden', !normal || r.combo < 2);
       if (normal) {

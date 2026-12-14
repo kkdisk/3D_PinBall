@@ -44,6 +44,7 @@ export class ModalUi {
   private readonly statBonusCell: HTMLElement;
   private readonly statComboCell: HTMLElement;
   private readonly statMb3Cell: HTMLElement;
+  private readonly statJackpotCell: HTMLElement;
   private readonly statWizardCell: HTMLElement;
   private readonly statExtraCell: HTMLElement;
   private readonly overReplayBtn: HTMLButtonElement;
@@ -168,6 +169,7 @@ export class ModalUi {
     this.statBonusCell = el('div', 'stat-cell');
     this.statComboCell = el('div', 'stat-cell');
     this.statMb3Cell = el('div', 'stat-cell hidden');
+    this.statJackpotCell = el('div', 'stat-cell hidden');
     this.statWizardCell = el('div', 'stat-cell hidden');
     this.statExtraCell = el('div', 'stat-cell hidden');
     this.overReplayBtn = el('button', undefined, ['再玩一局']);
@@ -184,6 +186,7 @@ export class ModalUi {
           this.statBonusCell,
           this.statComboCell,
           this.statMb3Cell,
+          this.statJackpotCell,
           this.statWizardCell,
           this.statExtraCell,
         ]),
@@ -295,6 +298,9 @@ export class ModalUi {
       el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
       el('li', undefined, ['雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。']),
       el('li', undefined, [
+        '多球 Jackpot 與動態引導燈：多球期間依金色引導燈完成「任一高架 → 另一側高架 → 全組目標」可拿 5,000／10,000／30,000 分（每輪 +20%）；檯面亦會即時標示任務與護盾充能目標。',
+      ]),
+      el('li', undefined, [
         '任務與重力風暴：依序完成任務提升結算倍率並拿加球；一輪任務全破進入重力風暴，擊球 ×3。任務獎勵固定 3,000 分，不受風暴或多球倍率影響。',
       ]),
     ];
@@ -355,6 +361,11 @@ export class ModalUi {
       setText(this.statComboCell, `最多連續 ×${Math.max(1, r.stats.maxCombo)}`);
       this.statMb3Cell.classList.toggle('hidden', !r.stats.multiball3Starts);
       setText(this.statMb3Cell, r.stats.multiball3Starts ? `三球 ${r.stats.multiball3Starts}` : '');
+      this.statJackpotCell.classList.toggle('hidden', !r.stats.jackpots);
+      setText(
+        this.statJackpotCell,
+        r.stats.jackpots ? `Jackpot ${r.stats.jackpots}${r.stats.superJackpots ? `（含 Super ${r.stats.superJackpots}）` : ''}` : '',
+      );
       this.statWizardCell.classList.toggle('hidden', !r.stats.wizardStarts);
       setText(this.statWizardCell, r.stats.wizardStarts ? `風暴 +${r.stats.wizardBonus.toLocaleString()}` : '');
       this.statExtraCell.classList.toggle('hidden', !r.stats.extraBalls);

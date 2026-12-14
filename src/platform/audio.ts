@@ -35,7 +35,9 @@ export type SoundName =
   | 'dropBankClear'
   | 'autoLaunch'
   | 'kickback'
-  | 'kickbackLit';
+  | 'kickbackLit'
+  | 'jackpot'
+  | 'superJackpot';
 
 export type AmbienceIntensity = 'normal' | 'multiball' | 'wizard';
 
@@ -317,6 +319,14 @@ export class Sfx {
         break;
       case 'kickbackLit':
         this.arp([587, 784, 1175], 0.06, 'sine', 0.24);
+        break;
+      case 'jackpot':
+        this.arp([523, 659, 784, 1047, 1319], 0.055, 'triangle', 0.34);
+        this.arp([262, 392, 523], 0.09, 'sine', 0.25);
+        break;
+      case 'superJackpot':
+        this.sweep(0.55, 420, 2600, 0.22);
+        this.arp([523, 659, 784, 1047, 1319, 1568, 2093], 0.055, 'triangle', 0.36);
         break;
     }
   }

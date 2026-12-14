@@ -42,8 +42,9 @@ export class Game implements RulesHost {
     return this.sim.balls.length + this.pendingReleases + (this.serveTimer >= 0 ? 1 : 0);
   }
 
-  resetTargets(): void {
-    this.sim.resetTargets();
+  resetTargets(safe = false): void {
+    if (safe) this.sim.requestSafeTargetReset();
+    else this.sim.resetTargets();
   }
 
   ballsInPlay(): number {

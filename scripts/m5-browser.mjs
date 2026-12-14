@@ -204,6 +204,70 @@ async function desktop(browser, channel) {
   });
   check('啟動雙球的右坡浮分等於實際加分', ramp.balls === 2 && ramp.floats.includes(ramp.expected), JSON.stringify(ramp));
 
+  // v0.9.3：Jackpot 三段推進、3D 引導燈顏色切換、多球結束重置與 reducedMotion 靜態檢查
+  const jpRun = await page.evaluate(async () => {
+    const { game, rules, sim, view } = window.__gs;
+    const bid = sim.balls[0].id;
+    const hudText = () => document.getElementById('score').textContent.replace(/\s+/g, ' ').trim();
+    const s1 = hudText();
+    const g1 = view.guideVisualSnapshot();
+
+    rules.handle({ type: 'ramp', ball: bid, ramp: 'left' }, game);
+    await new Promise(requestAnimationFrame);
+    const s2 = hudText();
+    const g2 = view.guideVisualSnapshot();
+
+    rules.handle({ type: 'ramp', ball: bid, ramp: 'right' }, game);
+    await new Promise(requestAnimationFrame);
+    const s3 = hudText();
+    const g3 = view.guideVisualSnapshot();
+
+    const beforeSuper = rules.score;
+    for (let i = 0; i < 3; i++) rules.handle({ type: 'target', ball: bid, index: i, impact: 120 }, game);
+    const superDelta = rules.score - beforeSuper;
+    const loopAfter = rules.jackpot.loop;
+
+    // 開啟 reducedMotion 時引導燈切為穩定靜態亮度，連續兩幀不閃爍變化
+    view.setReducedMotionOverride(true);
+    await new Promise(requestAnimationFrame);
+    const rm1 = view.guideVisualSnapshot();
+    await new Promise(requestAnimationFrame);
+    const rm2 = view.guideVisualSnapshot();
+    view.setReducedMotionOverride(null);
+
+    // 結束多球後 Jackpot 狀態重置
+    while (sim.balls.length > 1) sim.removeBall(sim.balls[sim.balls.length - 1]);
+    rules.handle({ type: 'drain', ball: bid, escaped: false }, game);
+    await new Promise(requestAnimationFrame);
+    const sEnd = hudText();
+
+    return {
+      s1,
+      s2,
+      s3,
+      g1,
+      g2,
+      g3,
+      superDelta,
+      loopAfter,
+      rmStatic: rm1.reducedMotion && rm2.reducedMotion && JSON.stringify(rm1.leftRampOpacity) === JSON.stringify(rm2.leftRampOpacity),
+      jpEndActive: rules.jackpot.active,
+      sEnd,
+    };
+  });
+  check(
+    'Jackpot 三段推進與 HUD / 引導燈切換',
+    jpRun.s1.includes('JP 任一高架 5,000') &&
+      jpRun.g1.leftRampColor === 0xffe44d &&
+      jpRun.s2.includes('JP 右高架 10,000') &&
+      jpRun.s3.includes('SUPER 目標 0/3 30,000') &&
+      jpRun.g3.targetColors[0] === 0xffe44d &&
+      jpRun.loopAfter === 1 &&
+      !jpRun.jpEndActive,
+    JSON.stringify({ s1: jpRun.s1, s2: jpRun.s2, s3: jpRun.s3, loop: jpRun.loopAfter }),
+  );
+  check('減少動態效果時引導燈切換為靜態高亮（不閃爍）', jpRun.rmStatic, JSON.stringify({ rmStatic: jpRun.rmStatic }));
+
   check('無 console / page 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }
@@ -233,6 +297,32 @@ async function phone(browser, channel) {
     'Pixel 7 直向：桌面在計分板下方且無裁切',
     L.r.top >= L.sb - 2 && L.r.bottom <= L.h && L.r.left >= 0 && L.r.right <= L.w,
     `桌面 ${L.r.left.toFixed(0)},${L.r.top.toFixed(0)}–${L.r.right.toFixed(0)},${L.r.bottom.toFixed(0)}，分數列底 ${L.sb.toFixed(0)}，畫面 ${L.w}×${L.h}`,
+  );
+  // 顯示雙球 + Jackpot 膠囊時仍保持在手機畫面內
+  await page.evaluate(async () => {
+    const { game, rules, sim } = window.__gs;
+    game.devPlace([0, 0], [0, 0]);
+    game.devLightAll();
+    rules.handle({ type: 'ramp', ball: sim.balls[0].id, ramp: 'right' }, game);
+    await new Promise(requestAnimationFrame);
+  });
+  await sleep(250);
+  const Ljp = await page.evaluate(() => {
+    const r = window.__gs.view.tableScreenRect();
+    const sc = document.getElementById('score').getBoundingClientRect();
+    return {
+      r,
+      sb: sc.bottom,
+      sw: sc.right,
+      w: innerWidth,
+      h: innerHeight,
+      hud: document.getElementById('score').textContent.replace(/\s+/g, ' ').trim(),
+    };
+  });
+  check(
+    'Pixel 7 直向：雙球＋Jackpot 膠囊仍在畫面內且不擠壓桌面',
+    Ljp.sw <= Ljp.w && Ljp.hud.includes('JP 任一高架') && Ljp.r.top >= Ljp.sb - 2 && Ljp.r.bottom <= Ljp.h,
+    `${Ljp.hud} | sb=${Ljp.sb.toFixed(0)} top=${Ljp.r.top.toFixed(0)}`,
   );
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();

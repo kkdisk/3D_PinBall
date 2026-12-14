@@ -3,7 +3,7 @@
  */
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import type { GameRules } from '../game/rules';
+import type { GameRules, GuidePriority } from '../game/rules';
 import type { Simulation } from '../sim/simulation';
 import type { TableConfig } from '../tableConfig';
 import { flipperHullPoints, segmentYaw, type TableGeometry, type WallKind, type WallSegment } from '../tableGeometry';
@@ -31,6 +31,10 @@ export interface TableParts {
   rampTubeMats: THREE.MeshStandardMaterial[];
   leftArrowMats: THREE.MeshBasicMaterial[];
   rightArrowMats: THREE.MeshBasicMaterial[];
+  targetArrowMats: THREE.MeshBasicMaterial[];
+  spinnerArrowMats: THREE.MeshBasicMaterial[];
+  bumperGuideMats: THREE.MeshBasicMaterial[];
+  rolloverGuideMats: THREE.MeshBasicMaterial[];
   skillArrowMat: THREE.MeshBasicMaterial;
   drainGlow: THREE.MeshBasicMaterial;
   outerTrimMat: THREE.MeshBasicMaterial;
@@ -345,6 +349,15 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     bumperGroups.push(grp);
     bumperRings.push(ringMat);
   }
+  const bumperGuideMats: THREE.MeshBasicMaterial[] = [];
+  for (const b of g.bumpers) {
+    const gMat = new THREE.MeshBasicMaterial({ color: C.missionGuide, transparent: true, opacity: 0, side: THREE.DoubleSide });
+    const gRing = new THREE.Mesh(new THREE.RingGeometry(b.radius + 0.5, b.radius + 0.95, 28), gMat);
+    gRing.rotation.x = -Math.PI / 2;
+    gRing.position.set(b.x, 0.04, b.z);
+    table.add(gRing);
+    bumperGuideMats.push(gMat);
+  }
 
   // 目標：亮燈＝琥珀色強發光；命中閃白；Drop Targets 開啟時支援沉降動畫
   const guardMat = new THREE.MeshStandardMaterial({ color: C.wallBody, roughness: 0.5, metalness: 0.4 });
@@ -371,6 +384,17 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     guard.add(edges(guard.geometry, glowMat(C.lane)));
     table.add(guard);
     targetGuardMeshes.push(guard);
+  }
+  const targetArrowMats: THREE.MeshBasicMaterial[] = [];
+  for (const t of g.targets) {
+    const aMat = new THREE.MeshBasicMaterial({ color: C.targetLit, transparent: true, opacity: 0 });
+    const arrow = new THREE.Mesh(chevronGeo, aMat);
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.rotation.z = Math.atan2(t.nx, t.nz);
+    arrow.scale.setScalar(0.72);
+    arrow.position.set(t.x + t.nx * 2.35, 0.04, t.z + t.nz * 2.35);
+    table.add(arrow);
+    targetArrowMats.push(aMat);
   }
 
   // 左右三角 Slingshots（主體棱柱＋正面彈性發光膠條）
@@ -409,8 +433,9 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     kickbackMats.push(kbMat);
   }
 
-  // 頂部 ABC Rollover 通道感應燈盤
+  // 頂部 ABC Rollover 通道感應燈盤與待充能導引箭頭
   const rolloverMats: THREE.MeshBasicMaterial[] = [];
+  const rolloverGuideMats: THREE.MeshBasicMaterial[] = [];
   for (const ro of g.rollovers) {
     const rMat = new THREE.MeshBasicMaterial({ color: C.rolloverOff, transparent: true, opacity: 0.72 });
     const disc = new THREE.Mesh(new THREE.CircleGeometry(1.1, 24), rMat);
@@ -418,6 +443,14 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     disc.position.set(ro.cx, 0.04, ro.z);
     table.add(disc);
     rolloverMats.push(rMat);
+
+    const rgMat = new THREE.MeshBasicMaterial({ color: C.autoPlunger, transparent: true, opacity: 0 });
+    const rgArrow = new THREE.Mesh(chevronGeo, rgMat);
+    rgArrow.rotation.x = -Math.PI / 2;
+    rgArrow.scale.setScalar(0.65);
+    rgArrow.position.set(ro.cx, 0.04, ro.z + 2.2);
+    table.add(rgArrow);
+    rolloverGuideMats.push(rgMat);
   }
 
   if (g.splitter) table.add(prism(g.splitter.points, g.splitter.height, guardMat));
@@ -595,6 +628,18 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
   spinnerFlap.position.set((sp.x0 + sp.x1) / 2, axisY, sp.z);
   table.add(spinnerFlap);
 
+  const spinnerArrowMats: THREE.MeshBasicMaterial[] = [];
+  const spCenterX = (sp.x0 + sp.x1) / 2;
+  for (const off of [2.5, 4.7]) {
+    const sMat = new THREE.MeshBasicMaterial({ color: C.spinner, transparent: true, opacity: 0 });
+    const sArrow = new THREE.Mesh(chevronGeo, sMat);
+    sArrow.rotation.x = -Math.PI / 2;
+    sArrow.scale.setScalar(0.8);
+    sArrow.position.set(spCenterX, 0.04, sp.z + off);
+    table.add(sArrow);
+    spinnerArrowMats.push(sMat);
+  }
+
   return {
     bounds,
     sweetMin,
@@ -617,6 +662,10 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     rampTubeMats,
     leftArrowMats,
     rightArrowMats,
+    targetArrowMats,
+    spinnerArrowMats,
+    bumperGuideMats,
+    rolloverGuideMats,
     skillArrowMat,
     drainGlow,
     outerTrimMat,
@@ -734,6 +783,20 @@ export function updateTableVisuals(
     }
   });
 
+  const guide = rules.guideState();
+  const jp = rules.jackpot;
+
+  const rampGuideColor = (p: GuidePriority, baseColor: number): number =>
+    p === 'jackpot' ? C.jackpot : p === 'mission' ? C.missionGuide : baseColor;
+
+  const guideOpacity = (p: GuidePriority, idx: number, idleOpacity: number): number => {
+    if (p === 'none') return idleOpacity;
+    if (reduce) return p === 'jackpot' || p === 'lock' || p === 'multiball' ? 0.88 : 0.72;
+    const speed = p === 'jackpot' ? 12 : p === 'lock' || p === 'multiball' ? 8 : 5.5;
+    const base = p === 'jackpot' ? 0.52 : p === 'lock' || p === 'multiball' ? 0.48 : 0.42;
+    return base + (1 - base) * Math.max(0, Math.sin(time * speed - idx * 1.3));
+  };
+
   parts.kickbackMats.forEach((mat, i) => {
     flashes.kickbackFlash[i] = Math.max(0, (flashes.kickbackFlash[i] ?? 0) - frameDt);
     const armed = !!rules.kickbacks[i] && !rules.tilted;
@@ -745,31 +808,78 @@ export function updateTableVisuals(
       mat.opacity = 0.65 + 0.3 * pulse;
     } else {
       mat.color.setHex(C.outlane);
-      mat.opacity = 0.22;
+      mat.opacity = guide.kickbackNeedRecharge ? (reduce ? 0.32 : 0.22 + 0.14 * pulse) : 0.22;
     }
   });
+  const rampGuides: readonly GuidePriority[] = [guide.leftRamp, guide.rightRamp];
   parts.rampMats.forEach((mat, i) => {
     flashes.rampFlash[i] = Math.max(0, flashes.rampFlash[i] - frameDt);
     const f = flashes.rampFlash[i] / 0.6;
+    const gp = rampGuides[i] ?? 'none';
+    const baseColor = i === 0 ? C.rampLeft : C.rampRight;
+    const activeColor = rampGuideColor(gp, baseColor);
+    mat.color.setHex(activeColor);
+    mat.emissive.setHex(activeColor);
+    parts.rampEdges[i].color.setHex(activeColor);
+    parts.rampTubeMats[i].color.setHex(activeColor);
+    parts.rampTubeMats[i].emissive.setHex(activeColor);
+
     mat.emissiveIntensity = 0.12 + (reduce ? 0.25 : 0.9) * f;
     parts.rampEdges[i].opacity = 0.9;
-    if (i === 1 && rules.allLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
-    if (i === 0 && rules.lockLit && !rules.multiball) mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.2 + 0.5 * pulse);
+    if (gp === 'jackpot') {
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.55 : 0.35 + 0.55 * pulse);
+    } else if (gp === 'lock' || gp === 'multiball') {
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.48 : 0.22 + 0.48 * pulse);
+    } else if (gp === 'mission') {
+      mat.emissiveIntensity = Math.max(mat.emissiveIntensity, reduce ? 0.36 : 0.18 + 0.3 * pulse);
+    }
     parts.rampTubeMats[i].emissiveIntensity = 0.8 + mat.emissiveIntensity * 1.4;
   });
 
-  const lockActive = rules.lockLit && !rules.multiball;
-  const mbActive = rules.allLit && !rules.multiball;
+  const leftColor = rampGuideColor(guide.leftRamp, C.rampLeft);
   for (let i = 0; i < parts.leftArrowMats.length; i++) {
-    const wave = reduce ? 0.9 : 0.5 + 0.5 * Math.max(0, Math.sin(time * 8 - i * 1.3));
-    parts.leftArrowMats[i].opacity = lockActive ? wave : 0.32;
+    parts.leftArrowMats[i].color.setHex(leftColor);
+    parts.leftArrowMats[i].opacity = guideOpacity(guide.leftRamp, i, 0.25);
   }
+  const rightColor = rampGuideColor(guide.rightRamp, C.rampRight);
   for (let i = 0; i < parts.rightArrowMats.length; i++) {
-    const wave = reduce ? 0.9 : 0.5 + 0.5 * Math.max(0, Math.sin(time * 8 - i * 1.3));
-    parts.rightArrowMats[i].opacity = mbActive ? wave : 0.32;
+    parts.rightArrowMats[i].color.setHex(rightColor);
+    parts.rightArrowMats[i].opacity = guideOpacity(guide.rightRamp, i, 0.25);
+  }
+  for (let i = 0; i < parts.targetArrowMats.length; i++) {
+    const mat = parts.targetArrowMats[i];
+    if (guide.targets === 'jackpot') {
+      if (jp.targetsHit[i]) {
+        mat.color.setHex(C.skill);
+        mat.opacity = 0.35;
+      } else {
+        mat.color.setHex(C.jackpot);
+        mat.opacity = guideOpacity('jackpot', i, 0);
+      }
+    } else if (guide.targets === 'mission') {
+      mat.color.setHex(C.targetLit);
+      mat.opacity = guideOpacity('mission', i, 0);
+    } else if (guide.targets === 'kickback') {
+      mat.color.setHex(C.autoPlunger);
+      mat.opacity = guideOpacity('kickback', i, 0);
+    } else {
+      mat.opacity = 0;
+    }
+  }
+  for (let i = 0; i < parts.bumperGuideMats.length; i++) {
+    parts.bumperGuideMats[i].color.setHex(C.missionGuide);
+    parts.bumperGuideMats[i].opacity = guide.bumpers === 'mission' ? guideOpacity('mission', i, 0) : 0;
+  }
+  for (let i = 0; i < parts.spinnerArrowMats.length; i++) {
+    parts.spinnerArrowMats[i].color.setHex(C.spinner);
+    parts.spinnerArrowMats[i].opacity = guide.spinner === 'mission' ? guideOpacity('mission', i, 0) : 0;
+  }
+  for (let i = 0; i < parts.rolloverGuideMats.length; i++) {
+    parts.rolloverGuideMats[i].color.setHex(C.autoPlunger);
+    parts.rolloverGuideMats[i].opacity = guide.rollovers === 'kickback' && !rules.rolloverLights[i] ? guideOpacity('kickback', i, 0) : 0;
   }
   const skillReady = sim.balls.some((b) => b.phase === 'ready' || b.skillArmed);
-  parts.skillArrowMat.opacity = skillReady ? (reduce ? 0.9 : 0.5 + 0.5 * pulse) : 0.25;
+  parts.skillArrowMat.opacity = skillReady ? (reduce ? 0.88 : 0.5 + 0.5 * pulse) : 0.25;
 
   parts.spinnerFlap.rotation.x = sim.spinnerTurns * Math.PI * 2;
   flashes.spinnerFlash = Math.max(0, flashes.spinnerFlash - frameDt);
