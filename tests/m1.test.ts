@@ -405,6 +405,7 @@ class FakeHost implements RulesHost {
   ballsInPlay() {
     return this.inPlay;
   }
+  resetTargets() {}
   scheduleServe() {
     this.serves++;
   }

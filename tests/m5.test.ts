@@ -337,3 +337,53 @@ describe('T09-04：modern 檯面物理安全回歸（卡球搜尋 ＋ 50 連高�
     expect(res.totals.layerHits).toBe(0);
   });
 });
+
+describe('v0.9.2 倒靶與球輪', () => {
+  function hitFirst(game: Game) {
+    const t = game.sim.geom.targets[0];
+    game.devPlace([t.x + t.nx * 3.5, t.z + t.nz * 3.5], [-t.nx * 140, -t.nz * 140]);
+    for (let i = 0; i < 20; i++) game.step();
+    expect(game.sim.targetDropped[0]).toBe(true);
+    expect(game.rules.lights[0]).toBe(true);
+  }
+
+  it('扣輪重置靶與燈，下一輪能實際擊中同一靶', () => {
+    const game = trackGame(new Game(mCfg));
+    hitFirst(game);
+    game.devPlace([0, mCfg.drain.lineZ + 0.5], [0, 40]);
+    for (let i = 0; i < 240 && !game.sim.readyBall; i++) game.step();
+    expect(game.rules.ball).toBe(2);
+    expect(game.sim.readyBall).toBeTruthy();
+    expect(game.rules.lights.some(Boolean)).toBe(false);
+    expect(game.sim.targetDropped.some(Boolean)).toBe(false);
+    hitFirst(game);
+    expect(game.rules.stats.targetHits).toBe(2);
+  });
+
+  it.each(['save', 'lock', 'multiball'])('%s 同輪保留靶與燈', (mode) => {
+    const game = trackGame(new Game(mCfg));
+    hitFirst(game);
+    const r = game.rules;
+    if (mode === 'lock') {
+      game.devLightLock();
+      r.handle({ type: 'ramp', ball: game.sim.balls[0].id, ramp: 'left' }, game);
+      expect(r.locked).toBe(1);
+    } else {
+      game.devPlace([0, mCfg.drain.lineZ + 0.5], [0, 40]);
+      if (mode === 'save') r.handle({ type: 'enterPlay', ball: game.sim.balls[0].id }, game);
+      else {
+        r.multiball = true;
+        game.releaseExtraBall();
+      }
+      game.step();
+      expect(game.sim.counters.drains).toBe(1);
+    }
+    if (mode !== 'multiball') {
+      for (let i = 0; i < 240 && !game.sim.readyBall; i++) game.step();
+      expect(game.sim.readyBall).toBeTruthy();
+    } else expect(game.ballsInPlay()).toBe(1);
+    expect(r.ball).toBe(1);
+    expect(r.lights[0]).toBe(true);
+    expect(game.sim.targetDropped[0]).toBe(true);
+  });
+});

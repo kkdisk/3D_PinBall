@@ -197,6 +197,7 @@ describe('Modern Web 回歸測試', () => {
     const host: RulesHost = {
       ballsOnTable: () => hostState.onTable,
       ballsInPlay: () => hostState.inPlay,
+      resetTargets: () => {},
       scheduleServe: () => {},
       releaseExtraBall: () => {
         hostState.onTable++;

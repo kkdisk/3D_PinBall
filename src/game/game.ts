@@ -42,6 +42,10 @@ export class Game implements RulesHost {
     return this.sim.balls.length + this.pendingReleases + (this.serveTimer >= 0 ? 1 : 0);
   }
 
+  resetTargets(): void {
+    this.sim.resetTargets();
+  }
+
   ballsInPlay(): number {
     return this.sim.balls.filter((b) => b.phase === 'play').length;
   }

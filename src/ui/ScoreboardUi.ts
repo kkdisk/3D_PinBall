@@ -177,8 +177,9 @@ export class ScoreboardUi {
 
     this.scoreMbSpan.classList.toggle('hidden', !r.multiball);
     if (r.multiball) {
+      const count = game.ballsInPlay();
       const mbx = r.multiballX(game);
-      setText(this.scoreMbSpan, `${r.multiballBalls === 3 ? '三球' : '雙球'} ×${mbx}`);
+      setText(this.scoreMbSpan, count < 2 ? '放球中' : `${count >= 3 ? '三球' : '雙球'} ×${mbx}`);
     } else {
       setText(this.scoreMbSpan, '');
     }

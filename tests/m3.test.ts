@@ -33,6 +33,7 @@ class Host implements RulesHost {
   ballsInPlay() {
     return this.inPlay;
   }
+  resetTargets() {}
   scheduleServe(delay: number, arm: boolean) {
     this.serves.push({ delay, arm });
   }

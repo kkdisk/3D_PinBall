@@ -372,52 +372,49 @@ async function main() {
     });
   }
 
-  const spawnFloatingForEvent = (e: GameEvent) => {
-    if (game.rules.state !== 'playing' || game.rules.tilted) return;
+  const spawnFloatingForEvent = (e: GameEvent, points: number) => {
     const g = game.sim.geom;
-    const mult = Math.max(1, game.rules.multiplier(game));
-    const sc = cfg.rules.scores;
-    const emitAt = (wx: number, wy: number, wz: number, base: number, tone: FloatScoreTone) => {
+    const emitAt = (wx: number, wy: number, wz: number, tone: FloatScoreTone) => {
       const p = view.projectToScreen(wx, wy, wz);
-      if (p.visible) floatingScores.spawn(p.x, p.y, `+${(base * mult).toLocaleString()}`, tone, view.prefersReducedMotion);
+      if (p.visible) floatingScores.spawn(p.x, p.y, `+${points.toLocaleString()}`, tone, view.prefersReducedMotion);
     };
     switch (e.type) {
       case 'bumper': {
         const bp = g.bumpers[e.index];
-        if (bp) emitAt(bp.x, bp.height + 1.5, bp.z, sc.bumper, 'cyan');
+        if (bp) emitAt(bp.x, bp.height + 1.5, bp.z, 'cyan');
         break;
       }
       case 'target': {
         const t = g.targets[e.index];
-        if (t) emitAt(t.x, t.height + 1.2, t.z, sc.target, 'amber');
+        if (t) emitAt(t.x, t.height + 1.2, t.z, 'amber');
         break;
       }
       case 'slingshot': {
         const sl = g.slingshots[e.index];
         if (sl) {
-          emitAt((sl.kickA[0] + sl.kickB[0]) / 2, sl.height + 1, (sl.kickA[1] + sl.kickB[1]) / 2, sc.slingshot, 'magenta');
+          emitAt((sl.kickA[0] + sl.kickB[0]) / 2, sl.height + 1, (sl.kickA[1] + sl.kickB[1]) / 2, 'magenta');
         }
         break;
       }
       case 'rollover': {
         const ro = g.rollovers[e.index];
-        if (ro) emitAt(ro.cx, 1.5, ro.z, sc.rollover, 'amber');
+        if (ro) emitAt(ro.cx, 1.5, ro.z, 'amber');
         break;
       }
       case 'ramp': {
         const r = g.ramps.find((x) => x.id === e.ramp);
         const ex = r?.samples[r.exit.index];
-        if (ex) emitAt(ex.x, ex.y + 2, ex.z, sc.ramp, 'cyan');
+        if (ex) emitAt(ex.x, ex.y + 2, ex.z, 'cyan');
         break;
       }
       case 'skillShot': {
         const sg = g.skillGate;
-        emitAt((sg.a[0] + sg.b[0]) / 2, 2.2, (sg.a[1] + sg.b[1]) / 2, sc.skillShot, 'green');
+        emitAt((sg.a[0] + sg.b[0]) / 2, 2.2, (sg.a[1] + sg.b[1]) / 2, 'green');
         break;
       }
       case 'spinner': {
         const sp = cfg.spinner;
-        emitAt((sp.x0 + sp.x1) / 2, 2.5, sp.z, sc.spinnerPerSpin * e.spins, 'green');
+        emitAt((sp.x0 + sp.x1) / 2, 2.5, sp.z, 'green');
         break;
       }
       case 'kickback': {
@@ -425,7 +422,7 @@ async function main() {
         if (kb) {
           const p = view.projectToScreen(kb.cx, 1.8, kb.z);
           if (p.visible) {
-            floatingScores.spawn(p.x, p.y, `SAVE +${(sc.kickback * mult).toLocaleString()}`, 'green', view.prefersReducedMotion);
+            floatingScores.spawn(p.x, p.y, `SAVE +${points.toLocaleString()}`, 'green', view.prefersReducedMotion);
           }
         }
         break;
@@ -470,7 +467,9 @@ async function main() {
       const ruleEvents = game.takeRuleEvents();
       for (const e of fresh) {
         view.onEvent(e);
-        spawnFloatingForEvent(e);
+      }
+      for (const event of ruleEvents) {
+        if (event.type === 'score') spawnFloatingForEvent(event.source, event.points);
       }
 
       const ballLostThisFrame = ruleEvents.some((e) => e.type === 'ballLost' || e.type === 'gameOver');

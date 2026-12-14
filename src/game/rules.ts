@@ -10,6 +10,7 @@ import type { GameEvent } from '../sim/simulation';
 export interface RulesHost {
   /** 場上（含發射道）目前的球數 */
   ballsOnTable(): number;
+  resetTargets(): void;
   /** 在場上且不在發射道的球數 */
   ballsInPlay(): number;
   /** 安排 delay 秒後送下一顆球到發射道；armSkill = 這顆球可觸發技巧路線；autoLaunch = 是否由自動發球器擊發 */
@@ -30,6 +31,7 @@ export interface ScorePopup {
 
 /** 規則層產生的強型別事件（供音效、橫幅等表現層直接訂閱） */
 export type RuleEvent =
+  | { type: 'score'; source: GameEvent; base: number; multiplier: number; points: number }
   | { type: 'multiball'; balls: 2 | 3; banner: string }
   | { type: 'lockLit'; banner: string }
   | { type: 'lock'; locked: number; needed: number }
@@ -138,7 +140,7 @@ export class GameRules {
   lockLit = false;
   /** 目前鎖住（收走、等著放出）的球數；跨球輪保留 */
   locked = 0;
-  /** 本次多球是幾顆球的（2＝雙球、3＝三球；沒有多球時 0） */
+  /** 目前多球數（含待釋放，2＝雙球、3＝三球；沒有多球時 0） */
   multiballBalls = 0;
   /** 重力風暴結束時間（-1＝沒有） */
   wizardUntil = -1;
@@ -329,12 +331,13 @@ export class GameRules {
     if (this.popups.length > 6) this.popups.shift();
   }
 
-  /** 加分；multiplied＝套用雙球倍率。傾斜或遊戲結束時不計分 */
-  private award(base: number, label: string, host: RulesHost | null, multiplied = true): void {
+  /** 加分；有來源的擊球把實際入帳分數交給漂浮提示。傾斜或遊戲結束時不計分 */
+  private award(base: number, label: string, host: RulesHost | null, source?: GameEvent): void {
     if (this.state !== 'playing' || this.tilted) return;
-    const m = multiplied && host ? this.multiplier(host) : 1;
+    const m = host ? this.multiplier(host) : 1;
     const pts = base * m;
     this.score += pts;
+    if (source) this.emitRule({ type: 'score', source, base, multiplier: m, points: pts });
     if (this.wizardActive) this.wizardScore += pts;
     this.best = Math.max(this.best, this.score);
     this.popup(m > 1 ? `${label} ×${m}` : label, pts);
@@ -353,7 +356,7 @@ export class GameRules {
         break;
       case 'bumper':
         this.stats.bumperHits++;
-        this.award(sc.bumper, '彈跳柱', host);
+        this.award(sc.bumper, '彈跳柱', host, e);
         if (live) {
           this.round.bumper++;
           this.count('bumper');
@@ -361,7 +364,7 @@ export class GameRules {
         break;
       case 'target':
         this.stats.targetHits++;
-        this.award(sc.target, `目標 ${e.index + 1}`, host);
+        this.award(sc.target, `目標 ${e.index + 1}`, host, e);
         // 雙球期間不累積下一次啟動；傾斜時不亮燈
         if (!this.multiball && !this.tilted) this.lights[e.index] = true;
         if (live) {
@@ -371,7 +374,7 @@ export class GameRules {
         break;
       case 'slingshot':
         this.stats.slingshotHits++;
-        this.award(sc.slingshot, '主動彈射', host);
+        this.award(sc.slingshot, '主動彈射', host, e);
         if (live) {
           this.round.slingshot++;
           this.emitRule({ type: 'slingshot' });
@@ -379,7 +382,7 @@ export class GameRules {
         break;
       case 'rollover':
         this.stats.rolloverHits++;
-        this.award(sc.rollover, `通道 ${this.cfg.rollovers.labels[e.index] ?? e.index + 1}`, host);
+        this.award(sc.rollover, `通道 ${this.cfg.rollovers.labels[e.index] ?? e.index + 1}`, host, e);
         if (live) {
           this.round.rollover++;
           this.rolloverLights[e.index] = true;
@@ -418,7 +421,7 @@ export class GameRules {
       case 'kickback':
         this.kickbacks[e.index] = false;
         this.stats.kickbacks++;
-        this.award(sc.kickback, e.side === 'left' ? '左側護盾回彈' : '右側護盾回彈', host);
+        this.award(sc.kickback, e.side === 'left' ? '左側護盾回彈' : '右側護盾回彈', host, e);
         if (live) {
           this.emitRule({
             type: 'kickback',
@@ -429,7 +432,7 @@ export class GameRules {
         break;
       case 'skillShot':
         this.stats.skillShots++;
-        this.award(sc.skillShot, '技巧路線', host);
+        this.award(sc.skillShot, '技巧路線', host, e);
         if (live) {
           this.round.skillShot++;
           this.count('skill');
@@ -437,7 +440,7 @@ export class GameRules {
         break;
       case 'spinner':
         this.stats.spins += e.spins;
-        this.award(sc.spinnerPerSpin * e.spins, `轉輪 ${e.spins} 圈`, host);
+        this.award(sc.spinnerPerSpin * e.spins, `轉輪 ${e.spins} 圈`, host, e);
         if (live) {
           this.round.spin += e.spins;
           this.count('spin', e.spins);
@@ -454,7 +457,7 @@ export class GameRules {
       case 'ramp': {
         this.stats.rampCompletions[e.ramp] = (this.stats.rampCompletions[e.ramp] ?? 0) + 1;
         // 本次右坡照原倍率計分（在放出第二顆球之前）
-        this.award(sc.ramp, e.ramp === 'left' ? '左環形高架' : '右直坡', host);
+        this.award(sc.ramp, e.ramp === 'left' ? '左環形高架' : '右直坡', host, e);
         if (live) {
           this.round.ramp++;
           this.onRampCombo(host);
@@ -524,7 +527,7 @@ export class GameRules {
     // 全程球保護
     this.saveStarted = true;
     this.saveUntil = this.wizardUntil;
-    const banner = `${W.label}！全部 ×${W.multiplier}`;
+    const banner = `${W.label}！擊球 ×${W.multiplier}`;
     this.popup(banner);
     this.emitRule({ type: 'wizardStart', banner });
   }
@@ -583,7 +586,7 @@ export class GameRules {
     this.missionsDone++;
     this.stats.missionsCompleted++;
     const banner = `任務完成：${m.label}`;
-    this.award(ms.reward, banner, null, false);
+    this.award(ms.reward, banner, null);
     this.emitRule({ type: 'mission', label: m.label, banner });
     const eb = this.cfg.rules.extraBall;
     if (this.missionsDone === eb.atMission && this.extraBalls < eb.maxPerGame) {
@@ -627,6 +630,7 @@ export class GameRules {
     const left = host.ballsOnTable();
     if (left > 0) {
       // 還有球在檯上：不扣球輪；只剩一顆時多球結束、倍率回到 ×1
+      if (left > 1 && this.multiball) this.multiballBalls = left;
       if (left <= 1) {
         this.multiball = false;
         this.multiballBalls = 0;
@@ -659,6 +663,7 @@ export class GameRules {
     }
     this.best = Math.max(this.best, this.score);
     this.stats.ballsLost++;
+    if (this.cfg.targets.dropEnabled) host.resetTargets();
     this.lights = this.lights.map(() => false);
     this.resetRound();
     if (this.ball >= this.totalBalls) {

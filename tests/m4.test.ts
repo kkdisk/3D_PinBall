@@ -35,6 +35,7 @@ class Host implements RulesHost {
   ballsInPlay() {
     return this.inPlay;
   }
+  resetTargets() {}
   scheduleServe() {
     this.serves++;
   }
@@ -126,6 +127,7 @@ describe('鎖球與三球', () => {
     h.onTable = 2;
     h.inPlay = 2;
     r.handle(ev.drain, h);
+    expect(r.multiballBalls).toBe(2);
     expect(r.multiball).toBe(true);
     s = r.score;
     r.handle(ev.bumper, h);
@@ -274,5 +276,39 @@ describe('接到真的遊戲（物理）', () => {
     expect(game.rules.ball).toBe(2);
     expect(game.rules.multiball).toBe(false);
     expect(violations(game.sim)).toBe(0);
+  });
+});
+
+describe('v0.9.2 計分事件', () => {
+  it('同幀啟動雙球的右坡為原分，後續撞擊才加倍，傾斜後不再產生分數', () => {
+    const r = quiet();
+    const h = new Host();
+    r.lights.fill(true);
+    r.handle(ev.ramp('right'), h);
+    r.handle(ev.bumper, h);
+    r.tilted = true;
+    r.handle(ev.bumper, h);
+    const scores = r.takeEvents().filter((e) => e.type === 'score');
+    expect(scores).toMatchObject([
+      { source: { type: 'ramp' }, multiplier: 1, points: R.scores.ramp },
+      { source: { type: 'bumper' }, multiplier: 2, points: R.scores.bumper * 2 },
+    ]);
+    expect(scores.reduce((sum, e) => sum + e.points, 0)).toBe(r.score);
+  });
+
+  it('風暴中的任務給固定獎勵，計入風暴結束獎勵基數', () => {
+    const r = quiet();
+    const h = new Host();
+    const n = r.mission.n;
+    r.devStartWizard();
+    for (let i = 0; i < n; i++) r.handle(ev.bumper, h);
+    const earned = n * R.scores.bumper * R.wizard.multiplier + R.missions.reward;
+    expect(r.score).toBe(earned);
+    expect(r.wizardScore).toBe(earned);
+    r.tick(R.wizard.seconds);
+    expect(r.stats.wizardBonus).toBe(0);
+    r.tick(cfg.physics.fixedDt);
+    expect(r.wizardActive).toBe(false);
+    expect(r.stats.wizardBonus).toBe(Math.round(earned * R.wizard.completionBonusRate));
   });
 });

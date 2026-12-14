@@ -189,6 +189,21 @@ async function desktop(browser, channel) {
   s = await st(page);
   check('熱切回進化版 v0.9', s.preset === 'modern' && s.hud.includes('進化版 v0.9'), s.hud);
 
+  // 右坡先入帳才放出第二顆球，下一幀的浮分仍須顯示原分。
+  const ramp = await page.evaluate(async () => {
+    const { game, rules, sim } = window.__gs;
+    game.devPlace([0, 0], [0, 0]);
+    game.devLightAll();
+    const before = rules.score;
+    rules.handle({ type: 'ramp', ball: sim.balls[0].id, ramp: 'right' }, game);
+    const points = rules.score - before;
+    const balls = game.ballsInPlay();
+    await new Promise(requestAnimationFrame);
+    const floats = [...document.querySelectorAll('#floating-scores .float-score:not(.hidden)')].map((el) => el.textContent);
+    return { points, balls, floats, expected: `+${points.toLocaleString()}` };
+  });
+  check('啟動雙球的右坡浮分等於實際加分', ramp.balls === 2 && ramp.floats.includes(ramp.expected), JSON.stringify(ramp));
+
   check('無 console / page 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }

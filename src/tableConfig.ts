@@ -419,7 +419,7 @@ export const tableConfig = {
      */
     lock: { spinsToLight: 20, locksForMultiball: 2, serveDelay: 1.0, multiball3Multiplier: 3 },
     /**
-     * 終極模式「重力風暴」：完成全部任務（一輪）後開始，持續 seconds 秒：所有得分 ×multiplier、全程球保護；
+     * 終極模式「重力風暴」：完成全部任務（一輪）後開始，持續 seconds 秒：擊球得分 ×multiplier（任務獎勵固定）、全程球保護；
      * 結束時依期間得分給 completionBonusRate 的獎勵。之後任務從頭再來。
      */
     wizard: { seconds: 30, multiplier: 3, completionBonusRate: 0.5, label: '重力風暴' },
