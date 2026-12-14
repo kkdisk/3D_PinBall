@@ -28,6 +28,7 @@ export type GameEvent =
   | { type: 'rollover'; ball: number; index: number }
   | { type: 'laneShift'; dir: -1 | 1 }
   | { type: 'dropBankClear'; ball: number }
+  | { type: 'kickback'; ball: number; side: 'left' | 'right'; index: 0 | 1 }
   | { type: 'rampEnter'; ball: number; ramp: string }
   | { type: 'rampAbort'; ball: number; ramp: string }
   | { type: 'ramp'; ball: number; ramp: string }
@@ -55,6 +56,7 @@ export interface SimCounters {
   targetHits: number;
   slingshotHits: number;
   rolloverHits: number;
+  kickbacks: number;
   rampCompletions: number;
   flipperHits: number;
   tunnels: number;
@@ -87,6 +89,7 @@ export interface Ball {
   targetCd: number[];
   slingshotCd: number[];
   rolloverCd: number[];
+  kickbackCd: number;
   /** 貼著每顆彈跳柱的累計時間（再踢用） */
   bumperTouch: number[];
   /** 貼著每個 Slingshot 的累計時間（再踢用） */
@@ -123,6 +126,7 @@ export class Simulation {
     targetHits: 0,
     slingshotHits: 0,
     rolloverHits: 0,
+    kickbacks: 0,
     rampCompletions: 0,
     flipperHits: 0,
     tunnels: 0,
@@ -144,6 +148,8 @@ export class Simulation {
   lastLaunchSpeed = 0;
   /** Auto-Plunger 電磁充能進度（0..1，供畫面光效使用） */
   autoPlungerCharge = 0;
+  /** Outlane 護盾回彈武裝狀態（由 Game 依規則同步；純 Simulation 測試預設 false） */
+  kickbackArmed: [boolean, boolean] = [false, false];
   /** Drop Target 下沉狀態（true＝已擊倒） */
   targetDropped: boolean[];
   /** 下一顆送出的球是否可觸發技巧路線（gameRules 設定） */
@@ -264,6 +270,7 @@ export class Simulation {
       targetCd: this.geom.targets.map(() => 0),
       slingshotCd: this.geom.slingshots.map(() => 0),
       rolloverCd: this.geom.rollovers.map(() => 0),
+      kickbackCd: 0,
       bumperTouch: this.geom.bumpers.map(() => 0),
       slingshotTouch: this.geom.slingshots.map(() => 0),
       touching: new Set(),
@@ -449,6 +456,7 @@ export class Simulation {
       for (let i = 0; i < b.targetCd.length; i++) b.targetCd[i] = Math.max(0, b.targetCd[i] - dt);
       for (let i = 0; i < b.slingshotCd.length; i++) b.slingshotCd[i] = Math.max(0, b.slingshotCd[i] - dt);
       for (let i = 0; i < b.rolloverCd.length; i++) b.rolloverCd[i] = Math.max(0, b.rolloverCd[i] - dt);
+      if (b.kickbackCd > 0) b.kickbackCd = Math.max(0, b.kickbackCd - dt);
       this.phys.fillTouching(b.collider, b.nextTouching);
       const now = b.nextTouching;
       for (const h of now) {
@@ -683,6 +691,21 @@ export class Simulation {
             this.counters.slingshotHits++;
             this.emit({ type: 'slingshot', ball: b.id, index: i });
           }
+        }
+      }
+    }
+    if (this.cfg.outlanes.kickback.enabled && b.phase === 'play' && p1.y < 3 && p1.z > p0.z && b.kickbackCd <= 0) {
+      const kbCfg = this.cfg.outlanes.kickback;
+      for (const kb of g.kickbacks) {
+        if (!this.kickbackArmed[kb.index]) continue;
+        if (segmentsIntersect(p0.x, p0.z, p1.x, p1.z, kb.a[0], kb.a[1], kb.b[0], kb.b[1])) {
+          this.kickbackArmed[kb.index] = false;
+          b.kickbackCd = kbCfg.cooldown;
+          b.skillArmed = false;
+          this.counters.kickbacks++;
+          b.body.setLinvel({ x: kb.signX * kbCfg.kickVx, y: 0, z: kbCfg.kickVz }, true);
+          this.emit({ type: 'kickback', ball: b.id, side: kb.side, index: kb.index });
+          break;
         }
       }
     }

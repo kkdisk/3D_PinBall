@@ -165,6 +165,7 @@ export class TableRenderer {
       targetFlash: g.targets.map(() => 0),
       slingshotFlash: g.slingshots.map(() => 0),
       rolloverFlash: g.rollovers.map(() => 0),
+      kickbackFlash: g.kickbacks.map(() => 0),
       rampFlash: g.ramps.map(() => 0),
       drainFlash: 0,
       spinnerFlash: 0,
@@ -242,6 +243,8 @@ export class TableRenderer {
       if (this.flashes.slingshotFlash[e.index] !== undefined) this.flashes.slingshotFlash[e.index] = 0.16;
     } else if (e.type === 'rollover') {
       if (this.flashes.rolloverFlash[e.index] !== undefined) this.flashes.rolloverFlash[e.index] = 0.22;
+    } else if (e.type === 'kickback') {
+      if (this.flashes.kickbackFlash[e.index] !== undefined) this.flashes.kickbackFlash[e.index] = 0.28;
     }
     this.vfx.onEvent(e, g, this.cfg, this.prefersReducedMotion);
   }

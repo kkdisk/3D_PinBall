@@ -42,6 +42,8 @@ const st = (page) =>
       rolloverLights: [...r.rolloverLights],
       targetDropped: [...s.targetDropped],
       dropClears: r.stats.dropBankClears,
+      kickbacks: r.stats.kickbacks,
+      kickbackArmed: [...r.kickbacks],
       ballSaves: r.stats.ballSaves,
       autoCharge: s.autoPlungerCharge,
       score: r.score,
@@ -144,6 +146,14 @@ async function desktop(browser, channel) {
   await sleep(250);
   s = await st(page);
   check('Drop Targets 三連擊倒觸發全倒獎勵', s.dropClears >= 1 && s.targetDropped.every(Boolean), `dropped=${s.targetDropped}`);
+
+  // 3b) Outlane Kickback 護盾回彈救球
+  await page.evaluate(() => {
+    const g = window.__gs;
+    g.game.devPlace([-24.2, 31], [0, 80]);
+  });
+  s = await runUntil(page, (g) => g.rules.stats.kickbacks >= 1, 1.5);
+  check('Outlane Kickback 護盾自動回彈救球並消耗左側護盾', s.kickbacks >= 1 && s.kickbackArmed[0] === false, `kickbacks=${s.kickbacks}`);
 
   // 4) Auto-Plunger 球保護重發自動發射
   await page.evaluate(() => {

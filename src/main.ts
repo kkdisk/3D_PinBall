@@ -420,6 +420,16 @@ async function main() {
         emitAt((sp.x0 + sp.x1) / 2, 2.5, sp.z, sc.spinnerPerSpin * e.spins, 'green');
         break;
       }
+      case 'kickback': {
+        const kb = g.kickbacks[e.index];
+        if (kb) {
+          const p = view.projectToScreen(kb.cx, 1.8, kb.z);
+          if (p.visible) {
+            floatingScores.spawn(p.x, p.y, `SAVE +${(sc.kickback * mult).toLocaleString()}`, 'green', view.prefersReducedMotion);
+          }
+        }
+        break;
+      }
     }
   };
 

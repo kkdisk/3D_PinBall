@@ -33,7 +33,9 @@ export type SoundName =
   | 'rollover'
   | 'rolloverClear'
   | 'dropBankClear'
-  | 'autoLaunch';
+  | 'autoLaunch'
+  | 'kickback'
+  | 'kickbackLit';
 
 export type AmbienceIntensity = 'normal' | 'multiball' | 'wizard';
 
@@ -308,6 +310,13 @@ export class Sfx {
       case 'autoLaunch':
         this.sweep(0.28, 360, 2100, 0.22, 0.65);
         this.tone('sine', 520, 880, 0.14, 0.18, 0, 0.65);
+        break;
+      case 'kickback':
+        this.sweep(0.24, 420, 2400, 0.26, p);
+        this.arp([523, 784, 1047], 0.05, 'triangle', 0.25, p);
+        break;
+      case 'kickbackLit':
+        this.arp([587, 784, 1175], 0.06, 'sine', 0.24);
         break;
     }
   }

@@ -32,7 +32,7 @@
 
 - **M5（Phase 2 / v0.9.0）**：
   - **雙檯面切換（`進化版 v0.9` ⇄ `經典版 v0.8`）**：預設為進化版檯面；開啟暫停／設定彈窗（`P` / `Esc` / 右上角 `⏸`）即可即時切換回 `v0.8.0` 經典檯面（兩組檯面各自保存最高分），或使用網址 `?table=classic` 指定。
-  - **Slingshots ＋ Inlane / Outlane 分道**：左右三角彈性彈射器與雙軌分道，高架安全匯入 Inlane。
+  - **Slingshots ＋ Inlane / Outlane ＋ Kickback 護盾**：左右三角彈性彈射器與雙軌分道，配置高架偏心內導帽與外牆對稱三角導塊，並具備雙側 **Outlane 電磁護盾回彈（Kickback）**（開局雙側充能、落入自動高速彈回主場 +300 分，完成 ABC 三燈或 Drop Targets 全倒可重新補滿）。
   - **Drop Targets ＋ 頂部 ABC Rollover**：可擊倒目標組全倒加分並安全重置；頂部 A/B/C 通道可用左右擋板切燈，集滿提升結算倍率。
   - **Auto-Plunger 自動發球器**：球保護與鎖球補球後自動電磁發球。
   - **視聽升級**：3D 世界座標漂浮分數、程序化自適應 Synthwave BGM ＋ 滾球底噪、行動端 Haptics 微震動。

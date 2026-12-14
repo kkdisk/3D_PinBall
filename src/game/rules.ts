@@ -41,6 +41,8 @@ export type RuleEvent =
   | { type: 'rollover'; index: number }
   | { type: 'rolloverClear'; banner: string }
   | { type: 'dropBankClear'; banner: string }
+  | { type: 'kickback'; side: 'left' | 'right'; banner: string }
+  | { type: 'kickbackLit'; banner: string }
   | { type: 'autoLaunch' }
   | { type: 'tiltWarn'; warnings: number }
   | { type: 'tilt'; banner: string }
@@ -60,6 +62,7 @@ export interface RulesStats {
   rolloverHits: number;
   rolloverClears: number;
   dropBankClears: number;
+  kickbacks: number;
   ballSaves: number;
   tiltWarnings: number;
   tilts: number;
@@ -104,6 +107,7 @@ export class GameRules {
   lights: boolean[];
   rolloverLights: boolean[];
   rolloverBonusX = 0;
+  kickbacks: [boolean, boolean];
   multiball = false;
   popups: ScorePopup[] = [];
   stats: RulesStats = this.freshStats();
@@ -148,6 +152,8 @@ export class GameRules {
     this.cfg = cfg;
     this.lights = cfg.targets.items.map(() => false);
     this.rolloverLights = cfg.rollovers.labels.map(() => false);
+    const kbOn = cfg.outlanes.kickback.enabled;
+    this.kickbacks = [kbOn, kbOn];
   }
 
   private freshStats(): RulesStats {
@@ -162,6 +168,7 @@ export class GameRules {
       rolloverHits: 0,
       rolloverClears: 0,
       dropBankClears: 0,
+      kickbacks: 0,
       ballSaves: 0,
       tiltWarnings: 0,
       tilts: 0,
@@ -294,6 +301,8 @@ export class GameRules {
     this.tilted = false;
     this.combo = 0;
     this.lastRampAt = -1;
+    const kbOn = this.cfg.outlanes.kickback.enabled;
+    this.kickbacks = [kbOn, kbOn];
     this.round = GameRules.freshRound();
   }
 
@@ -381,6 +390,7 @@ export class GameRules {
             this.rolloverLights = this.rolloverLights.map(() => false);
             this.award(sc.rolloverClear, `ABC 全亮！結算 ×${this.bonusX}`, host);
             this.emitRule({ type: 'rolloverClear', banner: `ABC 全亮！結算 ×${this.bonusX}` });
+            this.rechargeKickbacks();
           }
         }
         break;
@@ -400,7 +410,22 @@ export class GameRules {
       case 'dropBankClear':
         this.stats.dropBankClears++;
         this.award(sc.dropClear, '目標組全倒！', host);
-        if (live) this.emitRule({ type: 'dropBankClear', banner: '目標組全倒！' });
+        if (live) {
+          this.emitRule({ type: 'dropBankClear', banner: '目標組全倒！' });
+          this.rechargeKickbacks();
+        }
+        break;
+      case 'kickback':
+        this.kickbacks[e.index] = false;
+        this.stats.kickbacks++;
+        this.award(sc.kickback, e.side === 'left' ? '左側護盾回彈' : '右側護盾回彈', host);
+        if (live) {
+          this.emitRule({
+            type: 'kickback',
+            side: e.side,
+            banner: e.side === 'left' ? '左側護盾回彈！' : '右側護盾回彈！',
+          });
+        }
         break;
       case 'skillShot':
         this.stats.skillShots++;
@@ -451,6 +476,14 @@ export class GameRules {
         this.onDrain(host);
         break;
     }
+  }
+
+  private rechargeKickbacks(): void {
+    if (!this.cfg.outlanes.kickback.enabled) return;
+    if (this.kickbacks[0] && this.kickbacks[1]) return;
+    this.kickbacks = [true, true];
+    this.popup('護盾回彈已充能');
+    this.emitRule({ type: 'kickbackLit', banner: '護盾回彈已充能！' });
   }
 
   // ---- 鎖球／三球 ----

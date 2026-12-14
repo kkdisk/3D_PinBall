@@ -75,13 +75,13 @@ for (const channel of channels) {
   const geom = await page.evaluate(() => window.__gs.sim.geom.flippers.map((f) => [f.restAngle, f.activeAngle]));
   const near = (a, b) => Math.abs(a - b) < 1e-3;
   // 無頭模式用軟體 WebGL，幀率低；擋板狀態用輪詢等待，不靠固定 sleep
-  const waitAngles = async (want, ms = 6000) => {
+  const waitAngles = async (want, ms = 12000) => {
     const t0 = Date.now();
     let s;
     do {
       s = await st();
       if (near(s.angles[0], want[0]) && near(s.angles[1], want[1])) return true;
-      await sleep(20);
+      await sleep(60);
     } while (Date.now() - t0 < ms);
     return false;
   };

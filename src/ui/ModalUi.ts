@@ -298,6 +298,7 @@ export class ModalUi {
     ];
     if (cfg.preset === 'modern') {
       items.push(el('li', undefined, ['進化版機構：三角 Slingshot 彈射、頂部 A/B/C 通道（擋板切燈）提升倍率、可擊倒目標組與自動發球器。']));
+      items.push(el('li', undefined, ['外側防吸球：兩側 Outlane 內建護盾回彈（開輪自動充能，完成 ABC 或目標組全倒可重新充能）。']));
     }
     this.rulesListEl.replaceChildren(...items);
   }

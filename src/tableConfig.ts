@@ -197,6 +197,24 @@ export const tableConfig = {
     guideTo: [-13.1, 39.0] as Vec2,
     thickness: 1.2,
     height: 3.6,
+    /** Outlane 入口彈性導角（減緩直掉 Outlane 並做為護盾回彈導向） */
+    guard: {
+      enabled: false,
+      topZ: 22.8,
+      tipX: -24.2,
+      tipZ: 24.8,
+      bottomZ: 26.6,
+      height: 3.4,
+      restitution: 0.7,
+    },
+    /** Outlane 電磁護盾回彈（Kickback） */
+    kickback: {
+      enabled: false,
+      triggerZ: 36.5,
+      kickVz: -225,
+      kickVx: 24,
+      cooldown: 0.6,
+    },
   },
 
   /** 頂部 A / B / C 通道 Rollover（支援擋板按鍵切燈） */
@@ -384,6 +402,7 @@ export const tableConfig = {
       rollover: 250,
       rolloverClear: 1500,
       dropClear: 1500,
+      kickback: 300,
     },
     /** 雙球：從左內回球道（側道）放出第二顆球的位置 */
     multiballRelease: [-22.8, 27] as Vec2,
@@ -523,14 +542,34 @@ export const modernTableConfig: TableConfig = {
     ...tableConfig.slingshots,
     enabled: true,
     kickSpeed: 155,
+    left: [
+      [-18.0, 25.5],
+      [-18.0, 31.2],
+      [-13.2, 34.0],
+    ] as readonly [Vec2, Vec2, Vec2],
   },
   physics: {
     ...tableConfig.physics,
-    solverIterations: 10,
+    solverIterations: 12,
   },
   outlanes: {
     ...tableConfig.outlanes,
     enabled: true,
+    dividerX: -22.4,
+    dividerTopZ: 28.0,
+    dividerBottomZ: 34.5,
+    guideTo: [-13.1, 39.0] as Vec2,
+    thickness: 1.0,
+    guard: {
+      ...tableConfig.outlanes.guard,
+      enabled: false,
+    },
+    kickback: {
+      ...tableConfig.outlanes.kickback,
+      enabled: true,
+      kickVz: -390,
+      kickVx: 12,
+    },
   },
   rollovers: {
     ...tableConfig.rollovers,

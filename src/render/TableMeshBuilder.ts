@@ -24,6 +24,7 @@ export interface TableParts {
   targetDropY: number[];
   slingshotStrips: { mesh: THREE.Mesh; baseX: number; baseZ: number; nx: number; nz: number }[];
   slingshotMats: THREE.MeshBasicMaterial[];
+  kickbackMats: THREE.MeshBasicMaterial[];
   rolloverMats: THREE.MeshBasicMaterial[];
   rampMats: THREE.MeshStandardMaterial[];
   rampEdges: THREE.LineBasicMaterial[];
@@ -392,6 +393,22 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     slingshotMats.push(sMat);
   }
 
+  // Outlane 入口彈性導角＋電磁護盾光閘
+  for (const og of g.outlaneGuards) {
+    const guardPrism = prism(og.points, og.height, bodyMat);
+    guardPrism.add(edges(guardPrism.geometry, glowMat(C.flipperGlow)));
+    table.add(guardPrism);
+  }
+  const kickbackMats: THREE.MeshBasicMaterial[] = [];
+  for (const kb of g.kickbacks) {
+    const w = Math.hypot(kb.b[0] - kb.a[0], kb.b[1] - kb.a[1]);
+    const kbMat = new THREE.MeshBasicMaterial({ color: C.autoPlunger, transparent: true, opacity: 0.78 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, 0.35, 0.35), kbMat);
+    bar.position.set(kb.cx, 0.2, kb.z);
+    table.add(bar);
+    kickbackMats.push(kbMat);
+  }
+
   // 頂部 ABC Rollover 通道感應燈盤
   const rolloverMats: THREE.MeshBasicMaterial[] = [];
   for (const ro of g.rollovers) {
@@ -593,6 +610,7 @@ export function buildTableMeshes(table: THREE.Group, g: TableGeometry, cfg: Tabl
     targetDropY,
     slingshotStrips,
     slingshotMats,
+    kickbackMats,
     rolloverMats,
     rampMats,
     rampEdges,
@@ -618,6 +636,7 @@ export interface TableFlashState {
   targetFlash: number[];
   slingshotFlash: number[];
   rolloverFlash: number[];
+  kickbackFlash: number[];
   rampFlash: number[];
   drainFlash: number;
   spinnerFlash: number;
@@ -712,6 +731,21 @@ export function updateTableVisuals(
     } else {
       mat.color.setHex(C.rolloverOff);
       mat.opacity = 0.5;
+    }
+  });
+
+  parts.kickbackMats.forEach((mat, i) => {
+    flashes.kickbackFlash[i] = Math.max(0, (flashes.kickbackFlash[i] ?? 0) - frameDt);
+    const armed = !!rules.kickbacks[i] && !rules.tilted;
+    if (!reduce && flashes.kickbackFlash[i] > 0) {
+      mat.color.setHex(0xffffff);
+      mat.opacity = 1;
+    } else if (armed) {
+      mat.color.setHex(C.autoPlunger);
+      mat.opacity = 0.65 + 0.3 * pulse;
+    } else {
+      mat.color.setHex(C.outlane);
+      mat.opacity = 0.22;
     }
   });
   parts.rampMats.forEach((mat, i) => {

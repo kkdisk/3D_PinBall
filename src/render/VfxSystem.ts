@@ -226,6 +226,13 @@ export class VfxSystem {
       this.spawnBurst(cx, 1.8, cz, C.targetLit, 16);
       this.spawnRing(cx, 0.15, cz, C.targetLit, 5.2);
       this.spawnLight(cx, 3.5, cz, C.targetLit, 70, 0.3);
+    } else if (e.type === 'kickback') {
+      const kb = g.kickbacks[e.index];
+      if (kb) {
+        this.spawnBurst(kb.cx, 1.4, kb.z, C.autoPlunger, 14);
+        this.spawnRing(kb.cx, 0.15, kb.z, C.autoPlunger, 4.0);
+        this.spawnLight(kb.cx, 2.5, kb.z, C.autoPlunger, 65, 0.25);
+      }
     }
   }
 

@@ -116,13 +116,54 @@ describe('T09-01：Slingshots 與 Inlane / Outlane 分道', () => {
     }
   });
 
-  it('Outlane 外側球路直接落入落球口且不卡球', () => {
+  it('Outlane 外側球路未武裝護盾時落入落球口不卡球；側牆內導斜擋可導回主場；Kickback 啟用時自動回彈救球與充能', () => {
+    // 1) 純 Simulation 預設無護盾武裝：直接進入 Outlane 應順暢落球
     const sim = trackSim(new Simulation(mCfg));
-    const b = sim.placeInPlay({ x: -24.2, y: mCfg.ball.radius, z: 28 }, { x: 0, y: 0, z: 40 });
+    const b = sim.placeInPlay({ x: -24.2, y: mCfg.ball.radius, z: 29 }, { x: 0, y: 0, z: 40 });
     stepFor(sim, 3, IDLE);
     expect(sim.balls.includes(b)).toBe(false);
     expect(sim.counters.drains).toBe(1);
     expect(violations(sim)).toBe(0);
+
+    // 2) 上段沿左牆與高架下方滾落的球會被外牆三角導塊／高架單向帽導進主場中央（不進 Outlane、不卡球）
+    for (const startPos of [
+      [-24.8, -8],
+      [-20.5, -2],
+    ] as const) {
+      const defGame = trackGame(new Game(mCfg));
+      defGame.devPlace([startPos[0], startPos[1]], [0, 70]);
+      for (let i = 0; i < 120; i++) defGame.step();
+      expect(defGame.rules.stats.kickbacks).toBe(0);
+      expect(defGame.sim.counters.drains).toBe(0);
+      expect(defGame.sim.ballPos().x).toBeGreaterThan(-19.5);
+      expect(violations(defGame.sim)).toBe(0);
+    }
+
+    // 3) 完整 Game：開局雙側護盾預設充能，第一次掉入左 Outlane 會穿過外圈跑道彈回主場中上方、消耗左護盾並加分
+    const game = trackGame(new Game(mCfg));
+    expect(game.rules.kickbacks).toEqual([true, true]);
+    game.devPlace([-24.2, 31], [0, 80]);
+    let minZ = Infinity;
+    for (let i = 0; i < 150; i++) {
+      game.step();
+      if (game.sim.balls.length > 0) minZ = Math.min(minZ, game.sim.ballPos().z);
+    }
+    expect(minZ).toBeLessThan(-5);
+    expect(game.rules.stats.kickbacks).toBe(1);
+    expect(game.rules.kickbacks).toEqual([false, true]);
+    expect(game.rules.score).toBeGreaterThanOrEqual(mCfg.rules.scores.kickback);
+    expect(game.sim.counters.drains).toBe(0);
+    expect(violations(game.sim)).toBe(0);
+
+    // 4) 完成 Drop Targets 全倒可重新充能已消耗的護盾
+    const ts = game.sim.geom.targets;
+    for (let idx = 0; idx < ts.length; idx++) {
+      const t = ts[idx];
+      game.devPlace([t.x + t.nx * 3.5, t.z + t.nz * 3.5], [-t.nx * 140, -t.nz * 140]);
+      for (let k = 0; k < 20; k++) game.step();
+    }
+    expect(game.rules.kickbacks).toEqual([true, true]);
+    expect(violations(game.sim)).toBe(0);
   });
 });
 

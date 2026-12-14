@@ -49,6 +49,22 @@ export interface RolloverSpec {
   z: number;
 }
 
+export interface OutlaneGuardSpec {
+  side: 'left' | 'right';
+  points: [Vec2, Vec2, Vec2];
+  height: number;
+}
+
+export interface KickbackSpec {
+  side: 'left' | 'right';
+  index: 0 | 1;
+  a: Vec2;
+  b: Vec2;
+  cx: number;
+  z: number;
+  signX: 1 | -1;
+}
+
 export interface TableGeometry {
   halfW: number;
   halfL: number;
@@ -78,6 +94,10 @@ export interface TableGeometry {
   ramps: RampGeometry[];
   /** 左右三角 Slingshot 幾何 */
   slingshots: SlingshotSpec[];
+  /** Outlane 入口彈性導角 */
+  outlaneGuards: OutlaneGuardSpec[];
+  /** Outlane 電磁護盾感應線 */
+  kickbacks: KickbackSpec[];
   /** 頂部 Rollover 感應通道 */
   rollovers: RolloverSpec[];
   /** 技巧球道底端的判定線（球由上往下穿過） */
@@ -141,21 +161,59 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
 
   // 導向護欄與側道：modern 啟用 Inlane / Outlane 分道，classic 維持單層導流 + 封閉內回球道
   const g = cfg.guides;
+  const outlaneGuards: OutlaneGuardSpec[] = [];
+  const kickbacks: KickbackSpec[] = [];
   if (cfg.outlanes.enabled) {
     const ol = cfg.outlanes;
+    const guideThickness = Math.max(1.2, ol.thickness);
     add('outlane-left-div', 'outlane', [ol.dividerX, ol.dividerTopZ], [ol.dividerX, ol.dividerBottomZ], ol.thickness, ol.height);
-    add('outlane-left-guide', 'outlane', [ol.dividerX, ol.dividerBottomZ], ol.guideTo, ol.thickness, ol.height);
+    add('outlane-left-guide', 'outlane', [ol.dividerX, ol.dividerBottomZ], ol.guideTo, guideThickness, ol.height);
     const rTop = mirrorX(centerX, [ol.dividerX, ol.dividerTopZ]);
     const rBot = mirrorX(centerX, [ol.dividerX, ol.dividerBottomZ]);
     const rTo = mirrorX(centerX, ol.guideTo);
     add('outlane-right-div', 'outlane', rTop, rBot, ol.thickness, ol.height);
-    add('outlane-right-guide', 'outlane', rBot, rTo, ol.thickness, ol.height);
+    add('outlane-right-guide', 'outlane', rBot, rTo, guideThickness, ol.height);
 
-    // 高架落坡實心起點上方的 V 形分流導角（高度低於薄板底面，導開沿高架投影區落下的下層球）
-    add('ramp-cap-left-l', 'cap', [-20.1, 5.8], [-22.6, 11.4], 0.6, 3.8);
-    add('ramp-cap-left-r', 'cap', [-20.1, 5.8], [-17.6, 11.4], 0.6, 3.8);
-    add('ramp-cap-right-l', 'cap', [14.9, 5.8], [12.4, 11.4], 0.6, 3.8);
-    add('ramp-cap-right-r', 'cap', [14.9, 5.8], [17.4, 11.4], 0.6, 3.8);
+    // 高架落坡實心起點上方的偏心內導分流帽（頂點偏外 x = -21.0、外緣內縮至 -22.2，絕大部分下層球導向主場中央，並留足外牆 3.5 cm 讓高速 Kickback 直衝頂部）
+    add('ramp-cap-left-l', 'cap', [-21.0, 8.2], [-22.2, 11.4], 0.6, 3.8);
+    add('ramp-cap-left-r', 'cap', [-21.0, 8.2], [-17.5, 11.4], 0.6, 3.8);
+    add('ramp-cap-right-l', 'cap', mirrorX(centerX, [-21.0, 8.2]), mirrorX(centerX, [-17.5, 11.4]), 0.6, 3.8);
+    add('ramp-cap-right-r', 'cap', mirrorX(centerX, [-21.0, 8.2]), mirrorX(centerX, [-22.2, 11.4]), 0.6, 3.8);
+
+    // 外牆中上段對稱三角導塊（位於高架薄板下方、下層完全空曠無卡球風險）：
+    // 上斜邊把多數沿外牆滑落的球彈向主場中央（保留適度進入 Outlane 的刺激感），下斜邊協助 Kickback 高速救球切回中央
+    const lWedgeTop: Vec2 = [-halfW, -4.0];
+    const lWedgeTip: Vec2 = [-halfW + 0.9, 0.0];
+    const lWedgeBot: Vec2 = [-halfW, 4.0];
+    add('wall-wedge-left-top', 'cap', lWedgeTop, lWedgeTip, 0.7, 3.8);
+    add('wall-wedge-left-bot', 'cap', lWedgeTip, lWedgeBot, 0.7, 3.8);
+    add('wall-wedge-right-top', 'cap', mirrorX(centerX, lWedgeTop), mirrorX(centerX, lWedgeTip), 0.7, 3.8);
+    add('wall-wedge-right-bot', 'cap', mirrorX(centerX, lWedgeTip), mirrorX(centerX, lWedgeBot), 0.7, 3.8);
+
+    // Outlane 入口彈性導角（減緩球直落外側並作為護盾回彈導向）
+    if (ol.guard.enabled) {
+      const og = ol.guard;
+      const lGuard: [Vec2, Vec2, Vec2] = [
+        [-halfW, og.topZ],
+        [og.tipX, og.tipZ],
+        [-halfW, og.bottomZ],
+      ];
+      const rGuard: [Vec2, Vec2, Vec2] = [mirrorX(centerX, lGuard[0]), mirrorX(centerX, lGuard[1]), mirrorX(centerX, lGuard[2])];
+      outlaneGuards.push({ side: 'left', points: lGuard, height: og.height }, { side: 'right', points: rGuard, height: og.height });
+    }
+
+    // Outlane 電磁護盾感應線
+    if (ol.kickback.enabled) {
+      const kz = ol.kickback.triggerZ;
+      const lA: Vec2 = [-halfW, kz];
+      const lB: Vec2 = [ol.dividerX, kz];
+      const rA = mirrorX(centerX, lB);
+      const rB = mirrorX(centerX, lA);
+      kickbacks.push(
+        { side: 'left', index: 0, a: lA, b: lB, cx: (lA[0] + lB[0]) / 2, z: kz, signX: 1 },
+        { side: 'right', index: 1, a: rA, b: rB, cx: (rA[0] + rB[0]) / 2, z: kz, signX: -1 },
+      );
+    }
   } else {
     add('guide-left', 'guide', g.left.from, g.left.to, g.thickness, wh * 0.7);
     add('guide-right', 'guide', mirrorX(centerX, g.left.from), mirrorX(centerX, g.left.to), g.thickness, wh * 0.7);
@@ -323,6 +381,8 @@ export function buildTableGeometry(cfg: TableConfig = tableConfig): TableGeometr
       : null,
     ramps: cfg.ramps.items.map((it) => buildRamp(it, cfg.ramps)),
     slingshots,
+    outlaneGuards,
+    kickbacks,
     rollovers,
     skillGate: {
       a: [sk.centerX - sk.gap / 2 - 0.2, sk.bottomZ],

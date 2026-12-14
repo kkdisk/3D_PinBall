@@ -169,6 +169,20 @@ export class PhysicsWorld {
       });
     });
 
+    // Outlane 入口彈性導角
+    g.outlaneGuards.forEach((og, i) => {
+      const pts: number[] = [];
+      for (const p of og.points) pts.push(p[0], 0, p[1], p[0], og.height, p[1]);
+      const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
+      if (!hull) throw new Error(`outlane guard ${og.side} hull failed`);
+      reg(this.world.createCollider(hull.setFriction(wm.friction).setRestitution(cfg.outlanes.guard.restitution), fixed), {
+        kind: 'wall',
+        id: `outlane-guard-${og.side}`,
+        index: i,
+        layer: 'lower',
+      });
+    });
+
     // 分流塊
     if (g.splitter) {
       const pts: number[] = [];

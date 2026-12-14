@@ -114,6 +114,15 @@ export class AudioBridge {
         case 'autoLaunch':
           this.sfx.play('autoLaunch');
           break;
+        case 'kickback':
+          this.sfx.play('kickback', 1, re.side === 'left' ? -0.75 : 0.75);
+          this.haptics?.pulse('major');
+          onBanner(re.banner);
+          break;
+        case 'kickbackLit':
+          this.sfx.play('kickbackLit');
+          onBanner(re.banner);
+          break;
         case 'combo':
           this.sfx.play('combo', 1 + 0.15 * (re.combo - 2));
           break;

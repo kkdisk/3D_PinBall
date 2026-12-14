@@ -147,6 +147,9 @@ export class Game implements RulesHost {
     if (this.rules.state === 'gameOver') c = { ...c, launch: false };
     // 傾斜：擋板失效，直到這個球輪的球全部落下
     if (this.rules.tilted) c = { ...c, left: false, right: false };
+    const kbLive = this.rules.state === 'playing' && !this.rules.tilted;
+    this.sim.kickbackArmed[0] = kbLive && this.rules.kickbacks[0];
+    this.sim.kickbackArmed[1] = kbLive && this.rules.kickbacks[1];
     this.sim.step(c);
     const emitted: (GameEvent & { t: number })[] = [];
     for (const e of this.sim.takeGameEvents()) {
