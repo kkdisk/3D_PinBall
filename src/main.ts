@@ -1,6 +1,7 @@
 /**
  * 進入點：協調模擬核心、3D 渲染器、輸入系統、UI 模組與固定時間步長主迴圈。
  */
+import { ACHIEVEMENTS, evaluateAchievements } from './game/achievements';
 import { Game } from './game/game';
 import { InputState } from './input';
 import { Sfx, type AmbienceIntensity } from './platform/audio';
@@ -11,8 +12,9 @@ import { TableRenderer } from './render/TableRenderer';
 import { FixedStepper } from './sim/fixedStep';
 import { initRapier } from './sim/physics';
 import type { GameEvent } from './sim/simulation';
-import { getTableConfig, parseDifficulty, type Difficulty, type TableConfig, type TablePreset } from './tableConfig';
+import { DIFFICULTIES, getTableConfig, parseDifficulty, type Difficulty, type TableConfig, type TablePreset } from './tableConfig';
 import { createActionHandler } from './ui/actionHandler';
+import type { ArcadeAchievementView, GameOverReportData } from './ui/ArcadePanels';
 import { AudioBridge } from './ui/AudioBridge';
 import { BannerQueue } from './ui/BannerQueue';
 import { registerDevGlobal } from './ui/devBridge';
@@ -239,14 +241,31 @@ async function main() {
     }
   }
 
+  const getModeLabel = () => `${currentPreset === 'modern' ? '進化版 v0.9' : '經典版 v0.8'} · ${DIFFICULTIES[currentDifficulty].label}`;
+  const buildAchievementsView = (ids?: ReadonlySet<string>): ArcadeAchievementView[] => {
+    const unlockedSet = ids ?? new Set(prefs.unlockedAchievements);
+    return ACHIEVEMENTS.map((def) => ({
+      id: def.id,
+      title: def.title,
+      desc: def.desc,
+      icon: def.icon,
+      unlocked: unlockedSet.has(def.id),
+    }));
+  };
+
   modals = new ModalUi(requireEl('pause'), requireEl('over'), requireEl('help'), btnPause, btnHelp, cfg, touch.active, {
     getPreset: () => currentPreset,
     getDifficulty: () => currentDifficulty,
+    getModeLabel,
     getVolume: () => sfx.volume,
     getBgmVolume: () => sfx.bgmVolume,
     getHaptics: () => haptics.enabled,
     getBloom: () => view.bloomEnabled,
     getReducedMotion: () => view.prefersReducedMotion,
+    getPauseArcadeData: () => ({
+      entries: prefs.leaderboardFor(currentPreset, currentDifficulty),
+      achievements: buildAchievementsView(),
+    }),
     onUnlockAudio: unlockAudio,
     onPresetChange: (preset) => {
       switchTable(preset);
@@ -289,6 +308,39 @@ async function main() {
       startGame();
     },
     onReplay: replay,
+    onGameOverReport: (r): GameOverReportData => {
+      const reportPreset = currentPreset;
+      const reportDifficulty = currentDifficulty;
+      const earnedIds = evaluateAchievements(r.score, r.stats);
+      const newlyUnlockedIds = new Set(prefs.unlockAchievements(earnedIds));
+      const newlyUnlocked = ACHIEVEMENTS.filter((def) => newlyUnlockedIds.has(def.id)).map((def) => ({
+        id: def.id,
+        title: def.title,
+        desc: def.desc,
+        icon: def.icon,
+        unlocked: true,
+      }));
+      const { rank, entries } = prefs.submitLeaderboard(reportPreset, reportDifficulty, {
+        initials: prefs.lastInitials,
+        score: r.score,
+        date: new Date().toISOString().slice(0, 10),
+        maxCombo: Math.max(1, r.stats.maxCombo),
+        missions: r.stats.missionsCompleted,
+        playSeconds: r.stats.playSeconds,
+      });
+      r.best = Math.max(r.best, prefs.bestFor(reportPreset, reportDifficulty));
+      return {
+        modeLabel: getModeLabel(),
+        playSeconds: r.stats.playSeconds,
+        savesCount: r.stats.ballSaves + r.stats.kickbacks,
+        multiballTotal: r.stats.multiballStarts + r.stats.multiball3Starts,
+        rank,
+        entries,
+        defaultInitials: prefs.lastInitials,
+        newlyUnlocked,
+        onSaveInitials: (rawInitials) => prefs.updateLeaderboardInitials(reportPreset, reportDifficulty, rank, rawInitials),
+      };
+    },
   });
   modals.renderHelp(devPanel, devAllowed);
 

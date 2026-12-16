@@ -328,6 +328,94 @@ async function desktop(browser, channel) {
   );
   check('減少動態效果時引導燈切換為靜態高亮（不閃爍）', jpRun.rmStatic, JSON.stringify({ rmStatic: jpRun.rmStatic }));
 
+  // v0.9.5：遊戲結束結算統計、新解鎖成就、Top 5 排行榜與 3 字街機簽名
+  await page.evaluate(async () => {
+    const { game, rules, sim } = window.__gs;
+    if (rules.state !== 'playing') game.newGame();
+    game.devResetBall();
+    sim.launchWithSpeed(260);
+    for (let i = 0; i < 120 && sim.balls[0]?.phase !== 'play'; i++) game.step();
+    const bid = sim.balls[0]?.id ?? 1;
+    // 確保累積高架、高分（>= 50k）與遊玩秒數以解鎖成就並入榜
+    rules.tick(12.5);
+    rules.handle({ type: 'ramp', ball: bid, ramp: 'left' }, game);
+    rules.handle({ type: 'ramp', ball: bid, ramp: 'right' }, game);
+    while (rules.score < 55000) {
+      rules.handle({ type: 'ramp', ball: bid, ramp: 'left' }, game);
+    }
+    rules.stats.ballSaves = Math.max(1, rules.stats.ballSaves);
+    rules.ball = rules.totalBalls;
+    rules.tick(20);
+    sim.removeAllBalls();
+    rules.handle({ type: 'drain', ball: bid, escaped: false }, game);
+    await new Promise(requestAnimationFrame);
+  });
+  await page.waitForSelector('#over:not(.hidden)', { timeout: 5000 });
+  await sleep(250);
+
+  const overSummaryText = await page.locator('#over .summary').textContent();
+  const overAllText = await page.locator('#over').textContent();
+  const newAchCount = await page.locator('#over .new-ach-chip').count();
+  check(
+    '結算卡片顯示遊玩時間、救球、多球、排行榜與新解鎖成就徽章',
+    overSummaryText.includes('遊玩時間') &&
+      overSummaryText.includes('救球') &&
+      overSummaryText.includes('多球') &&
+      overAllText.includes('排行榜') &&
+      overAllText.includes('解鎖新成就！') &&
+      newAchCount >= 1,
+    `newAch=${newAchCount} summary=${overSummaryText.replace(/\s+/g, ' ').trim()}`,
+  );
+
+  // 輸入 3 字簽名 ACE，點擊儲存後按 Enter 驗證焦點回到重玩鈕且資料寫入 prefs
+  const initialsInput = page.locator('#over .initials-input');
+  await initialsInput.fill('ACE');
+  await page.locator('#over .initials-save').click();
+  await sleep(150);
+  await initialsInput.focus();
+  await page.keyboard.press('Enter');
+  await sleep(150);
+  const saveCheck = await page.evaluate(() => {
+    const entries = window.__gs.prefs.leaderboardFor('modern', 'standard');
+    const rowText = document.querySelector('#over .arcade-row.is-current')?.textContent ?? '';
+    const activeText = document.activeElement?.textContent ?? '';
+    return {
+      topInitials: entries[0]?.initials,
+      rowText,
+      activeText,
+      unlockedCount: window.__gs.prefs.unlockedAchievements.length,
+    };
+  });
+  check(
+    '3 字簽名儲存為 ACE、更新排行榜列並把焦點移回重玩鈕',
+    saveCheck.topInitials === 'ACE' &&
+      saveCheck.rowText.includes('ACE') &&
+      saveCheck.activeText.includes('再玩一局') &&
+      saveCheck.unlockedCount >= 1,
+    JSON.stringify(saveCheck),
+  );
+  await page.screenshot({ path: `test-results/m5-${channel}-04-gameover-arcade.png` });
+
+  // 按 Enter 重玩，並開啟暫停面板展開「排行榜與成就」確認可見 ACE 與已解鎖成就數
+  await page.keyboard.press('Enter');
+  await sleep(300);
+  const replayed = await page.evaluate(
+    () => window.__gs.rules.state === 'playing' && document.getElementById('over').classList.contains('hidden'),
+  );
+  await page.click('#btn-pause');
+  await sleep(220);
+  await page.locator('#pause .arcade-guide summary').click();
+  await sleep(150);
+  const pauseArcadeText = await page.locator('#pause .arcade-guide').textContent();
+  await page.screenshot({ path: `test-results/m5-${channel}-05-pause-arcade.png` });
+  check(
+    'Enter 重玩後，暫停面板「排行榜與成就」顯示已解鎖成就數與 ACE 紀錄',
+    replayed && /已解鎖\s+[1-9]\d*\/\d+/.test(pauseArcadeText) && pauseArcadeText.includes('ACE'),
+    pauseArcadeText.replace(/\s+/g, ' ').trim().slice(0, 120),
+  );
+  await page.getByRole('button', { name: '繼續遊戲' }).click();
+  await sleep(150);
+
   check('無 console / page 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }
@@ -408,6 +496,55 @@ async function phone(browser, channel) {
   );
   await page.evaluate(() => window.__gs.switchDifficulty('standard'));
   await sleep(300);
+
+  // v0.9.5 Pixel 7 直向：結算卡片含排行榜、簽名與成就無水平溢出且可操作
+  await page.evaluate(async () => {
+    const { game, rules, sim } = window.__gs;
+    if (rules.state !== 'playing') game.newGame();
+    game.devResetBall();
+    sim.launchWithSpeed(260);
+    for (let i = 0; i < 120 && sim.balls[0]?.phase !== 'play'; i++) game.step();
+    const bid = sim.balls[0]?.id ?? 1;
+    rules.tick(10);
+    rules.handle({ type: 'ramp', ball: bid, ramp: 'left' }, game);
+    while (rules.score < 52000) {
+      rules.handle({ type: 'ramp', ball: bid, ramp: 'right' }, game);
+    }
+    rules.ball = rules.totalBalls;
+    rules.tick(20);
+    sim.removeAllBalls();
+    rules.handle({ type: 'drain', ball: bid, escaped: false }, game);
+    await new Promise(requestAnimationFrame);
+  });
+  await page.waitForSelector('#over:not(.hidden)', { timeout: 5000 });
+  await sleep(250);
+  await page.locator('#over .initials-input').fill('MOB');
+  await page.locator('#over .initials-save').click();
+  await sleep(150);
+  await page.screenshot({ path: `test-results/m5-${channel}-Pixel-gameover.png` });
+
+  const phoneOver = await page.evaluate(() => {
+    const card = document.querySelector('#over .card');
+    const doc = document.documentElement;
+    const rows = document.querySelectorAll('#over .arcade-row').length;
+    const hasMob = (document.querySelector('#over .arcade-row.is-current')?.textContent ?? '').includes('MOB');
+    return {
+      cardScrollW: card?.scrollWidth ?? 9999,
+      cardClientW: card?.clientWidth ?? 0,
+      docScrollW: doc.scrollWidth,
+      docClientW: doc.clientWidth,
+      rows,
+      hasMob,
+    };
+  });
+  check(
+    'Pixel 7 直向：結算卡片含排行榜、簽名與成就無水平溢出且可操作',
+    phoneOver.cardScrollW <= phoneOver.cardClientW &&
+      phoneOver.docScrollW <= phoneOver.docClientW &&
+      phoneOver.rows >= 1 &&
+      phoneOver.hasMob,
+    JSON.stringify(phoneOver),
+  );
 
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();

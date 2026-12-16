@@ -3,16 +3,26 @@
  */
 import type { GameRules } from '../game/rules';
 import { DIFFICULTIES, type Difficulty, type TableConfig, type TablePreset } from '../tableConfig';
+import {
+  formatPlayTime,
+  GameOverArcadeSection,
+  PauseArcadeSection,
+  type ArcadeAchievementView,
+  type ArcadeEntryView,
+  type GameOverReportData,
+} from './ArcadePanels';
 import { el, kbd, setText } from './dom';
 
 export interface ModalCallbacks {
   getPreset: () => TablePreset;
   getDifficulty: () => Difficulty;
+  getModeLabel: () => string;
   getVolume: () => number;
   getBgmVolume: () => number;
   getHaptics: () => boolean;
   getBloom: () => boolean;
   getReducedMotion: () => boolean;
+  getPauseArcadeData: () => { entries: ArcadeEntryView[]; achievements: ArcadeAchievementView[] };
   onUnlockAudio: () => void;
   onPresetChange: (preset: TablePreset) => void;
   onSelectDifficulty: (difficulty: Difficulty) => void;
@@ -24,6 +34,7 @@ export interface ModalCallbacks {
   onResume: () => void;
   onRestart: () => void;
   onReplay: () => void;
+  onGameOverReport: (r: GameRules) => GameOverReportData;
 }
 
 export class ModalUi {
@@ -39,6 +50,7 @@ export class ModalUi {
   private readonly bloomToggleBtn: HTMLButtonElement;
   private readonly motionToggleBtn: HTMLButtonElement;
   private readonly rulesListEl: HTMLUListElement;
+  private readonly pauseArcadeSection: PauseArcadeSection;
   private readonly pauseResumeBtn: HTMLButtonElement;
 
   private readonly overPtsEl: HTMLElement;
@@ -47,10 +59,14 @@ export class ModalUi {
   private readonly statMissionCell: HTMLElement;
   private readonly statBonusCell: HTMLElement;
   private readonly statComboCell: HTMLElement;
+  private readonly statTimeCell: HTMLElement;
+  private readonly statSaveCell: HTMLElement;
+  private readonly statMultiballCell: HTMLElement;
   private readonly statMb3Cell: HTMLElement;
   private readonly statJackpotCell: HTMLElement;
   private readonly statWizardCell: HTMLElement;
   private readonly statExtraCell: HTMLElement;
+  private readonly overArcadeSection: GameOverArcadeSection;
   private readonly overReplayBtn: HTMLButtonElement;
 
   private readonly devHelpBlock: HTMLElement;
@@ -163,6 +179,7 @@ export class ModalUi {
 
     this.rulesListEl = el('ul');
     const rulesGuideEl = el('details', 'rules-guide', [el('summary', undefined, ['玩法與得分規則']), this.rulesListEl]);
+    this.pauseArcadeSection = new PauseArcadeSection();
     this.setConfig(cfg);
 
     pauseEl.replaceChildren(
@@ -176,6 +193,7 @@ export class ModalUi {
         bloomRow,
         motionRow,
         rulesGuideEl,
+        this.pauseArcadeSection.root,
         el('div', 'modal-actions', [this.pauseResumeBtn, pauseRestartBtn]),
       ]),
     );
@@ -192,10 +210,14 @@ export class ModalUi {
     this.statMissionCell = el('div', 'stat-cell');
     this.statBonusCell = el('div', 'stat-cell');
     this.statComboCell = el('div', 'stat-cell');
+    this.statTimeCell = el('div', 'stat-cell');
+    this.statSaveCell = el('div', 'stat-cell');
+    this.statMultiballCell = el('div', 'stat-cell');
     this.statMb3Cell = el('div', 'stat-cell hidden');
     this.statJackpotCell = el('div', 'stat-cell hidden');
     this.statWizardCell = el('div', 'stat-cell hidden');
     this.statExtraCell = el('div', 'stat-cell hidden');
+    this.overArcadeSection = new GameOverArcadeSection();
     this.overReplayBtn = el('button', undefined, ['再玩一局']);
     this.overReplayBtn.type = 'button';
     this.overReplayBtn.addEventListener('click', () => cb.onReplay());
@@ -209,11 +231,15 @@ export class ModalUi {
           this.statMissionCell,
           this.statBonusCell,
           this.statComboCell,
+          this.statTimeCell,
+          this.statSaveCell,
+          this.statMultiballCell,
           this.statMb3Cell,
           this.statJackpotCell,
           this.statWizardCell,
           this.statExtraCell,
         ]),
+        this.overArcadeSection.root,
         this.overReplayBtn,
       ]),
     );
@@ -377,6 +403,9 @@ export class ModalUi {
     this.motionToggleBtn.classList.toggle('active', rm);
     this.motionToggleBtn.setAttribute('aria-pressed', String(rm));
     this.motionToggleBtn.textContent = rm ? '開啟' : '關閉';
+
+    const arcade = this.cb.getPauseArcadeData();
+    this.pauseArcadeSection.render(this.cb.getModeLabel(), arcade.entries, arcade.achievements);
   }
 
   setPausedUi(paused: boolean): void {
@@ -390,7 +419,7 @@ export class ModalUi {
 
   updateGameOver(r: GameRules, bestAtGameStart: number, touchActive: boolean, onBeforeOpen: () => void): void {
     const isOver = r.state === 'gameOver';
-    if (isOver && (!this.overOpen || this.overTouchMode !== touchActive)) {
+    if (isOver && !this.overOpen) {
       this.overTouchMode = touchActive;
       const record = r.score > 0 && r.score >= r.best && r.score > bestAtGameStart;
       setText(this.overPtsEl, r.score.toLocaleString());
@@ -400,6 +429,9 @@ export class ModalUi {
       setText(this.statMissionCell, `任務 ${r.stats.missionsCompleted}`);
       setText(this.statBonusCell, `結算 +${r.stats.bonusTotal.toLocaleString()}`);
       setText(this.statComboCell, `最多連續 ×${Math.max(1, r.stats.maxCombo)}`);
+      setText(this.statTimeCell, `遊玩時間 ${formatPlayTime(r.stats.playSeconds)}`);
+      setText(this.statSaveCell, `救球 ${r.stats.ballSaves}${r.stats.kickbacks ? `（護盾 ${r.stats.kickbacks}）` : ''}`);
+      setText(this.statMultiballCell, `多球 ${r.stats.multiballStarts + r.stats.multiball3Starts}`);
       this.statMb3Cell.classList.toggle('hidden', !r.stats.multiball3Starts);
       setText(this.statMb3Cell, r.stats.multiball3Starts ? `三球 ${r.stats.multiball3Starts}` : '');
       this.statJackpotCell.classList.toggle('hidden', !r.stats.jackpots);
@@ -411,6 +443,15 @@ export class ModalUi {
       setText(this.statWizardCell, r.stats.wizardStarts ? `風暴 +${r.stats.wizardBonus.toLocaleString()}` : '');
       this.statExtraCell.classList.toggle('hidden', !r.stats.extraBalls);
       setText(this.statExtraCell, r.stats.extraBalls ? `加球 ${r.stats.extraBalls}` : '');
+      setText(this.overReplayBtn, `再玩一局${touchActive ? '' : '（Enter）'}`);
+
+      const report = this.cb.onGameOverReport(r);
+      this.overArcadeSection.render({
+        ...report,
+        onDoneFocus: () => this.overReplayBtn.focus({ preventScroll: true }),
+      });
+    } else if (isOver && this.overTouchMode !== touchActive) {
+      this.overTouchMode = touchActive;
       setText(this.overReplayBtn, `再玩一局${touchActive ? '' : '（Enter）'}`);
     }
     if (isOver !== this.overOpen) {

@@ -4,6 +4,21 @@
 
 ---
 
+## [v0.9.5] - 2026-12-16（本機 Top 5 街機排行榜、3 字簽名、成就徽章與結算戰報）
+
+### 新增功能
+- **8 項街機成就系統（[achievements.ts](src/game/achievements.ts)）**：內建 `高架初航`、`技巧大師`、`連擊節奏`、`雙星齊發`、`三球制霸`、`大獎獵人`、`風暴倖存者`、`五萬俱樂部`，以純函式 `evaluateAchievements(score, stats)` 於每局結束時評估並持久化不重複解鎖進度。
+- **單局遊玩時間與延伸結算戰報**：`RulesStats` 新增 `playSeconds`（僅於 `playing` 狀態依固定步長累加、開新局歸零）；遊戲結束結算卡片新增顯示 `遊玩時間 MM:SS`、`救球`（含護盾救援次數）與 `多球` 總次數。
+- **分模式 Top 5 街機排行榜與 3 字簽名（[storage.ts](src/platform/storage.ts)、[ArcadePanels.ts](src/ui/ArcadePanels.ts)）**：依「檯面 × 難度」分開保存前 5 名成績（含 3 字代號、分數、日期、最高連續、任務數與時長），入榜時於結算卡片提供 3 字街機簽名輸入表單（支援點擊儲存或按 `Enter` 儲存後把焦點移回「再玩一局」，並自動沿用 `lastInitials`）；舊版 `bestByMode` 無榜單資料時自動遷移為 `'OLD'` 第 1 筆紀錄。
+- **暫停面板「排行榜與成就」牆**：於暫停／設定彈窗新增可折疊「排行榜與成就（已解鎖 X/8）」區塊，即時顯示當前模式 Top 5 與 8 項成就徽章的解鎖／未解鎖狀態，支援手機直向安全捲動與無水平溢出。
+
+### 驗證與品質
+- `npm run lint`（0 errors，21 warnings / 15 infos）、`npm run typecheck`（0 errors）與 `npm run build`（0 errors）全數通過。
+- 新增 6 項成就、遊玩時間、Top 5 排行榜與壞資料容錯單元測試（[tests/v095.test.ts](tests/v095.test.ts)），`npm test` 9 檔 **139／139** 全部通過。
+- 通過無頭 Chrome 與 Edge 全套瀏覽器實測（`npm run test:m5` 52／52 含桌機與 Pixel 7 直向結算無溢出、`npm run test:browser` 44／44、`npm run test:m3` 28／28、`npm run test:m4` 26／26 全數通過，0 console 錯誤）。
+
+---
+
 ## [v0.9.4] - 2026-12-16（三種難度分級與遊戲平衡測試系統）
 
 ### 新增功能
