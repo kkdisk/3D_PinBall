@@ -531,8 +531,10 @@ body {
 
 #toolbar button:focus-visible,
 #over button:focus-visible,
+#over input:focus-visible,
 #pause button:focus-visible,
 #pause input:focus-visible,
+#pause summary:focus-visible,
 #touch-launch:focus-visible,
 #touch-nudge:focus-visible {
   outline: 2px solid var(--cyan);
@@ -760,15 +762,17 @@ kbd {
 }
 #pause .card,
 #over .card {
-  width: min(380px, 100%);
-  max-height: 88dvh;
+  width: min(430px, 100%);
+  max-height: 90dvh;
+  overflow-x: hidden;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--glass-strong);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
   border: 1px solid rgba(34, 230, 255, 0.45);
   border-radius: 18px;
-  padding: 24px 28px;
+  padding: 24px 26px;
   text-align: center;
   box-shadow:
     0 20px 50px rgba(0, 0, 0, 0.65),
@@ -825,11 +829,6 @@ kbd {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-}
-#pause .card,
-#over .card {
-  max-height: 90dvh;
-  overflow-y: auto;
 }
 .preset-group {
   display: inline-flex;
@@ -976,6 +975,261 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- 街機結算排行榜、簽名與成就牆 ---- */
+.arcade-section {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(12, 18, 48, 0.62);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  text-align: left;
+  min-width: 0;
+}
+.new-achievements {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 192, 48, 0.52);
+  background: linear-gradient(135deg, rgba(255, 192, 48, 0.16), rgba(255, 61, 240, 0.12));
+  box-shadow: 0 0 16px rgba(255, 192, 48, 0.16);
+}
+.new-ach-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: var(--amber);
+  margin-bottom: 6px;
+}
+.new-ach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.new-ach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 120, 0.55);
+  background: rgba(255, 192, 48, 0.18);
+  color: #fff3cc;
+  font-size: 11px;
+  font-weight: 700;
+  max-width: 100%;
+}
+.arcade-meta {
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: #9cb4e8;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.arcade-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.arcade-head-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: var(--cyan);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.arcade-head-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 230, 255, 0.35);
+  background: rgba(34, 230, 255, 0.12);
+  color: #a6f7ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+}
+.initials-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(92, 255, 157, 0.42);
+  background: rgba(92, 255, 157, 0.08);
+}
+.initials-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #b8ffd6;
+}
+.initials-input {
+  width: 66px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(34, 230, 255, 0.55);
+  background: rgba(6, 10, 28, 0.85);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  text-align: center;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.initials-save,
+#over .initials-save {
+  margin-top: 0;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(92, 255, 157, 0.65);
+  background: linear-gradient(180deg, rgba(92, 255, 157, 0.24), rgba(92, 255, 157, 0.1));
+  color: #e6ffef;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(92, 255, 157, 0.16);
+  cursor: pointer;
+}
+.initials-save:hover,
+#over .initials-save:hover {
+  background: linear-gradient(180deg, rgba(92, 255, 157, 0.36), rgba(92, 255, 157, 0.16));
+}
+.initials-status {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--green);
+}
+.arcade-board {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.arcade-row {
+  display: grid;
+  grid-template-columns: 28px 46px minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 2px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.arcade-row.is-current {
+  border-color: rgba(255, 192, 48, 0.7);
+  background: linear-gradient(90deg, rgba(255, 192, 48, 0.18), rgba(34, 230, 255, 0.12));
+  box-shadow: 0 0 14px rgba(255, 192, 48, 0.18);
+}
+.arcade-rank {
+  font-size: 12px;
+  font-weight: 800;
+  color: #8fa4d8;
+}
+.arcade-row.is-current .arcade-rank {
+  color: var(--amber);
+}
+.arcade-initials {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: #fff;
+}
+.arcade-score {
+  text-align: right;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--cyan);
+  overflow-wrap: anywhere;
+}
+.arcade-row.is-current .arcade-score {
+  color: #ffe28a;
+}
+.arcade-sub {
+  grid-column: 2 / -1;
+  font-size: 11px;
+  color: #8fa4d8;
+  overflow-wrap: anywhere;
+}
+.arcade-empty {
+  padding: 12px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(130, 210, 255, 0.2);
+  background: rgba(255, 255, 255, 0.02);
+  text-align: center;
+  font-size: 12px;
+  color: #8fa4d8;
+}
+.arcade-guide {
+  margin-top: 10px;
+}
+.arcade-guide .arcade-head {
+  margin-top: 10px;
+}
+.arcade-subhead {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: var(--cyan);
+}
+.achievement-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+.achievement-chip {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 230, 255, 0.36);
+  background: rgba(34, 230, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+.achievement-chip.locked {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  opacity: 0.56;
+  filter: grayscale(0.75);
+}
+.achievement-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.achievement-body {
+  min-width: 0;
+}
+.achievement-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #eef6ff;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.achievement-chip.locked .achievement-title {
+  color: #9ba8cc;
+}
+.achievement-desc {
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #9bb4e6;
+  overflow-wrap: anywhere;
+}
+
 .fatal {
   position: fixed;
   inset: 20px;
@@ -1084,5 +1338,41 @@ body.reduced-motion #toolbar button {
     bottom: calc(140px + var(--safe-bottom));
     max-width: 70%;
     font-size: 11px;
+  }
+  #pause,
+  #over {
+    padding: 10px;
+  }
+  #pause .card,
+  #over .card {
+    width: 100%;
+    max-height: calc(100dvh - 20px);
+    padding: 18px 14px;
+  }
+  #over .card .pts {
+    font-size: 36px;
+  }
+  .arcade-section {
+    padding: 10px;
+  }
+  .arcade-row {
+    grid-template-columns: 24px 42px minmax(0, 1fr);
+    column-gap: 6px;
+    padding: 6px 8px;
+  }
+  .initials-form {
+    padding: 7px 8px;
+  }
+  .achievement-grid {
+    gap: 5px;
+  }
+  .achievement-chip {
+    padding: 6px 7px;
+  }
+}
+
+@media (max-width: 350px) {
+  .achievement-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
