@@ -1,7 +1,7 @@
 {
   "name": "gravity-station",
   "private": true,
-  "version": "0.9.3",
+  "version": "0.9.4",
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
@@ -14,6 +14,7 @@
     "lint": "biome check src tests scripts vite.config.ts",
     "format": "biome format --write src tests scripts vite.config.ts",
     "test": "vitest run",
+    "test:balance": "node scripts/balance-report.mjs",
     "test:browser": "node scripts/browser-smoke.mjs",
     "test:m2": "node scripts/m2-browser.mjs",
     "test:m3": "node scripts/m3-browser.mjs",

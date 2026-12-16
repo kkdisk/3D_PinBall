@@ -10,9 +10,10 @@ import { Sfx } from '../src/platform/audio';
 import { Haptics } from '../src/platform/haptics';
 import { LocalPrefs, type KeyValueStore } from '../src/platform/storage';
 import { runHighSpeedBatch } from '../src/sim/highSpeedBatch';
+import { runBalanceSuite } from '../src/sim/balance';
 import { initRapier } from '../src/sim/physics';
 import { Simulation, type GameEvent } from '../src/sim/simulation';
-import { getTableConfig, modernTableConfig as mCfg, tableConfig as cCfg } from '../src/tableConfig';
+import { DIFFICULTIES, getTableConfig, modernTableConfig as mCfg, parseDifficulty, tableConfig as cCfg } from '../src/tableConfig';
 import { IDLE, stepFor, violations } from './helpers';
 
 let games: Game[] = [];
@@ -640,5 +641,147 @@ describe('v0.9.3 Jackpot 與動態引導燈', () => {
     expect(violations(game.sim)).toBe(0);
     // 只保留參考檢查 shL 存在
     expect(shL.pos.length).toBe(2);
+  });
+});
+
+describe('v0.9.4 難度分級與平衡測試', () => {
+  it('三種難度設定正確且 100% 沿用物理與幾何參數', () => {
+    expect(parseDifficulty('casual')).toBe('casual');
+    expect(parseDifficulty('standard')).toBe('standard');
+    expect(parseDifficulty('expert')).toBe('expert');
+    expect(parseDifficulty('hard')).toBeNull();
+    expect(DIFFICULTIES.casual.label).toBe('休閒');
+
+    const stdModern = getTableConfig('modern', 'standard');
+    const casModern = getTableConfig('modern', 'casual');
+    const expModern = getTableConfig('modern', 'expert');
+
+    // 標準難度直接回傳基準設定參照，確保零變動
+    expect(stdModern).toBe(mCfg);
+    expect(getTableConfig('classic', 'standard')).toBe(cCfg);
+
+    expect(casModern.difficulty).toBe('casual');
+    expect(casModern.rules.ballsPerGame).toBe(5);
+    expect(casModern.rules.ballSave.seconds).toBe(15);
+    expect(casModern.outlanes.kickback.startArmed).toBe(true);
+    expect(casModern.outlanes.kickback.rechargeOnRollover).toBe(true);
+
+    expect(expModern.difficulty).toBe('expert');
+    expect(expModern.rules.ballsPerGame).toBe(3);
+    expect(expModern.rules.ballSave.seconds).toBe(5);
+    expect(expModern.outlanes.kickback.startArmed).toBe(false);
+    expect(expModern.outlanes.kickback.rechargeOnRollover).toBe(false);
+
+    // 物理與幾何參數維持完全一致
+    for (const c of [casModern, expModern]) {
+      expect(c.table).toBe(mCfg.table);
+      expect(c.physics).toBe(mCfg.physics);
+      expect(c.flipper).toBe(mCfg.flipper);
+      expect(c.plunger).toBe(mCfg.plunger);
+      expect(c.slingshots).toBe(mCfg.slingshots);
+      expect(c.ramps).toBe(mCfg.ramps);
+      expect(c.outlanes.dividerX).toBe(mCfg.outlanes.dividerX);
+    }
+  });
+
+  it('專家模式開輪無護盾、ABC 不回充護盾、引導燈不誤指 ABC，僅 Drop Targets 全倒可回充', () => {
+    const expCfg = getTableConfig('modern', 'expert');
+    const game = trackGame(new Game(expCfg));
+    const r = game.rules;
+    const bid = game.sim.balls[0].id;
+
+    // 開輪無護盾，Simulation step 亦不武裝 kickback
+    expect(r.kickbacks).toEqual([false, false]);
+    game.step();
+    expect(game.sim.kickbackArmed).toEqual([false, false]);
+
+    // 引導燈在未啟用 rollover 回充時不得指派 ABC 為 kickback，只能指 targets
+    const g0 = r.guideState();
+    expect(g0.kickbackNeedRecharge).toBe(true);
+    expect(g0.rollovers).toBe('none');
+    expect(g0.targets).toBe('kickback');
+
+    // 完成 ABC 全亮：加分與結算倍率照常提升，但不回充護盾
+    const scoreBefore = r.score;
+    for (let i = 0; i < 3; i++) r.handle({ type: 'rollover', ball: bid, index: i }, game);
+    expect(r.score).toBeGreaterThan(scoreBefore + expCfg.rules.scores.rolloverClear);
+    expect(r.bonusX).toBe(2);
+    expect(r.kickbacks).toEqual([false, false]);
+
+    // 完成 Drop Targets 全倒後雙側護盾回充，並在下一 step 同步給 sim
+    r.handle({ type: 'dropBankClear', ball: bid }, game);
+    expect(r.kickbacks).toEqual([true, true]);
+    game.step();
+    expect(game.sim.kickbackArmed).toEqual([true, true]);
+    expect(r.guideState().kickbackNeedRecharge).toBe(false);
+  });
+
+  it('LocalPrefs 依「檯面 × 難度」分榜保存並自動遷移舊版 bestByTable', () => {
+    const store = new Map<string, string>();
+    const kv: KeyValueStore = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+    };
+    kv.setItem('gravity-station.v1', JSON.stringify({ best: 25000, bestByTable: { classic: 9500, modern: 25000 }, tablePreset: 'modern' }));
+    const p1 = new LocalPrefs(kv);
+    expect(p1.difficulty).toBe('standard');
+    expect(p1.bestFor('classic')).toBe(9500);
+    expect(p1.bestFor('classic', 'standard')).toBe(9500);
+    expect(p1.bestFor('modern', 'standard')).toBe(25000);
+    expect(p1.bestFor('modern', 'expert')).toBe(0);
+
+    p1.setDifficulty('expert');
+    p1.offerBestFor('modern', 14200, 'expert');
+    p1.offerBestFor('modern', 31000, 'casual');
+
+    const p2 = new LocalPrefs(kv);
+    expect(p2.difficulty).toBe('expert');
+    expect(p2.bestFor('modern', 'standard')).toBe(25000);
+    expect(p2.bestFor('modern', 'expert')).toBe(14200);
+    expect(p2.bestFor('modern', 'casual')).toBe(31000);
+    expect(p2.best).toBe(31000);
+  });
+
+  it('runBalanceSuite 以固定種子執行具確定性且無致命物理違規', () => {
+    const a = runBalanceSuite({
+      preset: 'modern',
+      difficulty: 'standard',
+      runs: 6,
+      seed: 20261216,
+      maxSecondsPerBall: 20,
+      botActiveSeconds: 10,
+    });
+    const b = runBalanceSuite({
+      preset: 'modern',
+      difficulty: 'standard',
+      runs: 6,
+      seed: 20261216,
+      maxSecondsPerBall: 20,
+      botActiveSeconds: 10,
+    });
+    expect(a.passed).toBe(true);
+    expect(a.violations.criticalTotal).toBe(0);
+    expect(a.violations.staticTunnels).toBe(0);
+    expect(a.violations.staticPenetrations).toBe(0);
+    expect(a.violations.stucks).toBe(0);
+    expect(a.avgScore).toBe(b.avgScore);
+    expect(a.totalDrains).toBe(b.totalDrains);
+    expect(a.leftOutlaneDrains).toBe(b.leftOutlaneDrains);
+    expect(a.rightOutlaneDrains).toBe(b.rightOutlaneDrains);
+
+    const exp = runBalanceSuite({
+      preset: 'modern',
+      difficulty: 'expert',
+      runs: 6,
+      seed: 20261216,
+      maxSecondsPerBall: 20,
+      botActiveSeconds: 10,
+    });
+    expect(exp.passed).toBe(true);
+    expect(exp.violations.criticalTotal).toBe(0);
+    expect(exp.violations.staticTunnels).toBe(0);
+    expect(exp.violations.staticPenetrations).toBe(0);
+    expect(exp.violations.stucks).toBe(0);
+    expect(typeof exp.kickbackTriggers).toBe('number');
   });
 });

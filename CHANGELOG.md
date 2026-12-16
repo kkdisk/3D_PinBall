@@ -4,6 +4,23 @@
 
 ---
 
+## [v0.9.4] - 2026-12-16（三種難度分級與遊戲平衡測試系統）
+
+### 新增功能
+- **三種難度分級（`休閒`／`標準`／`專家`）**：沿用原有物理與檯面幾何參數，集中於 `src/tableConfig.ts` 定義 `DIFFICULTIES`：
+  - **休閒（`casual`）**：每局 `5` 球、開局 `15` 秒球保護、開輪雙側護盾充能，ABC 全亮與 Drop Targets 全倒皆可回充。
+  - **標準（`standard`，預設）**：完整保留現行規格（`3` 球、`10` 秒球保護、開輪雙側護盾、ABC 與全倒皆回充）。
+  - **專家（`expert`）**：每局 `3` 球、`5` 秒球保護、開輪無護盾（`[false, false]`），ABC 全亮仍計分並提升結算倍率但不回充護盾，須擊倒全部 Drop Targets 才補滿雙側護盾；動態引導燈同步改為只導引 `targets`，避免誤導玩家。
+- **設定 UI、URL 參數與分榜持久化**：暫停／設定彈窗新增「難度模式」三鍵切換與即時規則導引；HUD 狀態標籤於非標準難度附加 `· 休閒`／`· 專家`；支援網址 `?difficulty=casual|standard|expert`；`LocalPrefs` 依「檯面 × 難度」分開保存最高分，並自動將舊版 `bestByTable` 遷移至 `standard` 榜。
+- **無頭平衡測試系統（`npm run test:balance`）**：新增 `src/sim/balance.ts` 與 `scripts/balance-report.mjs`，以確定性 PRNG（預設種子 `20261216`）平行模擬 200 球輪對照 `modern (casual/standard/expert)` 與 `classic (standard)`，輸出左右 Outlane 落球率、中央落球率、球保護救球率、護盾觸發與成功率、存活時間、擋板擊球數、得分及物理違規統計至 `test-results/balance-report.{md,json}`。
+
+### 驗證與品質
+- 新增 4 項難度與確定性平衡測試（[tests/m5.test.ts](tests/m5.test.ts)），`npm test` 8 檔 **133／133** 全部通過。
+- 執行 `npm run test:balance` 4 組各 200 球輪（平行耗時 `79.1s`）：靜態穿牆／靜態嵌入／出界／卡死／上下層誤撞等嚴重違規四組皆為 **0**；平均存活依序為休閒 `20.0s`（球保護 `45.5%`）、標準 `19.6s`（Outlane `11.1%`、護盾 `112/112`）、專家 `15.6s`（Outlane `38.0%`、護盾 `0`）、經典 `19.7s`。
+- 通過 Chrome 158 與 Edge 159 無頭 4 套瀏覽器實測（`test:m5` 含設定切換、專家無護盾驗證與 Pixel 7 直向含難度標籤無溢位、`test:browser`、`test:m3`、`test:m4` 全數通過，0 console 錯誤）。
+
+---
+
 ## [v0.9.3] - 2026-12-14（多球 Jackpot 系統與全檯面動態引導燈）
 
 ### 新增功能

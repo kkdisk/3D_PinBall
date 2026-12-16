@@ -1,4 +1,4 @@
-# Gravity Station 重力航站（v0.9.3）
+# Gravity Station 重力航站（v0.9.4）
 
 單人 3D 彈珠檯（固定斜俯視）。已完成 **M0–M4 核心玩法**、**Phase 1 模組化與工程底座（v0.8.0）**，並於 **Phase 2（v0.9.0）** 完成 **進化版／經典版雙檯面熱切換**、Slingshots + Inlane/Outlane 分道、Drop Targets 可擊倒目標組、頂部 ABC Rollover（含擋板切燈）、Auto-Plunger 自動發球器、3D 世界座標漂浮分數、自適應 Synthwave BGM 與行動端 Haptics 震動。
 
@@ -35,6 +35,7 @@
   - **Slingshots ＋ Inlane / Outlane ＋ Kickback 護盾**：左右三角彈性彈射器與雙軌分道，配置高架偏心內導帽與外牆對稱三角導塊，並具備雙側 **Outlane 電磁護盾回彈（Kickback）**（開局雙側充能、落入自動高速彈回主場 +300 分，完成 ABC 三燈或 Drop Targets 全倒可重新補滿）。
   - **Drop Targets ＋ 頂部 ABC Rollover**：可擊倒目標組全倒加分並安全重置。扣輪時同步清除目標燈並升靶，球保護、鎖球補發及多球尚未全落時保留進度；頂部 A/B/C 通道可用左右擋板切燈，集滿提升結算倍率。
   - **多球 Jackpot ＋ 動態引導燈（`v0.9.3`）**：多球期間依金色引導燈完成「任一高架 → 另一側高架 → 全組目標」拿 `5,000／10,000／30,000` 分（每輪 `+20%`）；全檯面地面箭頭與光環即時提示任務與護盾再充能目標（支援簡化動態靜態高亮）。
+  - **三種難度分級與平衡測試（`v0.9.4`）**：暫停／設定彈窗支援切換 **休閒**（5 球・15 秒保護・雙側護盾）、**標準**（3 球・10 秒保護・雙側護盾）與 **專家**（3 球・5 秒保護・開輪無護盾，僅 Drop Targets 全倒回充），各「檯面 × 難度」分榜儲存最高分；另提供無頭 200 球輪 `npm run test:balance` 對照腳本。
   - **Auto-Plunger 自動發球器**：球保護與鎖球補球後自動電磁發球。
   - **視聽升級**：3D 世界座標漂浮分數、程序化自適應 Synthwave BGM ＋ 滾球底噪、行動端 Haptics 微震動。
 
@@ -62,6 +63,7 @@ npm run dev     # http://127.0.0.1:5173/
 
 - `?dev`：一開始就顯示開發 HUD，並在正式版啟用開發快捷鍵與測試掛勾（`window.__gs`）。
 - `?table=classic` / `?table=modern`：指定載入經典版（`v0.8`）或進化版（`v0.9`）檯面。
+- `?difficulty=casual` / `?difficulty=standard` / `?difficulty=expert`：指定載入休閒／標準／專家難度。
 - `?fx=low`：關掉光暈。
 - `?fx=high`：強制開啟光暈。
 
@@ -220,11 +222,12 @@ src/
   game/game.ts          把 Simulation 和 GameRules 接起來；送球、側道放球
   sim/fixedStep.ts      固定步長累加器（1/120 s，每幀補步上限，不追補長間隔）
   sim/highSpeedBatch.ts 可重現的高速批次測試＋確定性擋板機器人
+  sim/balance.ts        無頭 200 球輪遊戲平衡模擬與 Outlane / 救球統計模組
   input.ts              鍵盤＋觸控指標狀態（每個 pointerId 一個區），preventDefault，blur / visibilitychange 清鍵
   platform/touch.ts     觸控：左右半邊擋板、發球鍵、搖檯鈕（pointer capture，可多指）
   platform/audio.ts     WebAudio 合成音效、自適應 Synthwave BGM 與滾球底噪（含立體聲與靜音）
   platform/haptics.ts   行動端 navigator.vibrate 觸覺微震動回饋（不支援裝置安全無操作）
-  platform/storage.ts   localStorage 雙檯面最高分／預設檯面／音量／BGM／震動／光暈／動態偏好
+  platform/storage.ts   localStorage 分模式（檯面×難度）最高分／難度／音量／BGM／震動／光暈／動態偏好
   render/
     palette.ts          霓虹太空調色盤常數
     PlayfieldTextures.ts 星雲貼圖與程式化航站檯面貼圖（基礎色、自發光、微粗糙度）
@@ -238,11 +241,11 @@ src/
     ScoreboardUi.ts     毛玻璃計分板、檯面徽章、ABC 通道燈、數值快取與蓄力指示
     FloatingScoreUi.ts  3D 世界座標漂浮分數物件池 UI
     BannerQueue.ts      重大事件橫幅排程佇列
-    ModalUi.ts          暫停設定彈窗（雙檯面切換、BGM／音效、震動、規則導引）、結算卡片與說明
+    ModalUi.ts          暫停設定彈窗（雙檯面／難度切換、BGM／音效、震動、規則導引）、結算卡片與說明
     DevHud.ts           開發 HUD 與高速批次結果面板
     AudioBridge.ts      模擬／規則事件與空間立體聲／震動回饋橋接
     actionHandler.ts    玩家熱鍵與開發測試動作派發器
-    devBridge.ts        `window.__gs` 開發測試掛勾（含 `switchTable`）
+    devBridge.ts        `window.__gs` 開發測試掛勾（含 `switchTable` 與 `switchDifficulty`）
   main.ts               固定步長主迴圈與各模組協調進入點
 docs/
   ROADMAP_PLAN.md       後續改版計畫書（v0.8.0 → v1.0.0）
@@ -261,7 +264,8 @@ scripts/m5-browser.mjs     M5 瀏覽器測試：Phase 2 新機構、3D 漂浮分
 ```powershell
 npm run lint            # Biome Lint 與格式檢查
 npm run typecheck       # TypeScript 型別檢查
-npm test                # vitest：118 項（8 個測試檔），約 25 秒，不需瀏覽器
+npm test                # vitest：133 項（8 個測試檔），約 23 秒，不需瀏覽器
+npm run test:balance    # 無頭 200 球輪平衡報表（輸出至 test-results/balance-report.{md,json}）
 npm run build           # 正式打包（檢查能否打包）
 
 # 瀏覽器冒煙測試：另開一個終端機先跑 npm run dev，再執行

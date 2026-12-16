@@ -5,7 +5,7 @@
 import type { Game } from '../game/game';
 import type { ScorePopup } from '../game/rules';
 import type { InputState } from '../input';
-import type { TableConfig } from '../tableConfig';
+import { DIFFICULTIES, type TableConfig } from '../tableConfig';
 import { el, setText, setWidth } from './dom';
 
 const RING_CIRCUMFERENCE = 207.35;
@@ -133,7 +133,9 @@ export class ScoreboardUi {
     this.gaugeSweetEl.style.bottom = `${(this.sweetMin * 100).toFixed(1)}%`;
     this.gaugeSweetEl.style.height = `${((this.sweetMax - this.sweetMin) * 100).toFixed(1)}%`;
     this.lastRenderedBest = null;
-    setText(this.statusPresetSpan, cfg.preset === 'modern' ? '進化版 v0.9' : '經典版 v0.8');
+    const presetLabel = cfg.preset === 'modern' ? '進化版 v0.9' : '經典版 v0.8';
+    const diffLabel = cfg.difficulty === 'standard' ? '' : ` · ${DIFFICULTIES[cfg.difficulty].label}`;
+    setText(this.statusPresetSpan, `${presetLabel}${diffLabel}`);
     this.statusAbcGroup.classList.toggle('hidden', !cfg.rollovers.enabled);
   }
 

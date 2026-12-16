@@ -833,6 +833,8 @@ kbd {
 }
 .preset-group {
   display: inline-flex;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 4px;
   padding: 3px;
   border-radius: 999px;
@@ -848,6 +850,7 @@ kbd {
   font: inherit;
   font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
 }
 .preset-btn.active {

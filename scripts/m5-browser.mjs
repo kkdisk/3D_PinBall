@@ -34,6 +34,10 @@ const st = (page) =>
     const r = g.rules;
     return {
       preset: g.preset,
+      difficulty: g.difficulty,
+      ballsPerGame: g.cfg.rules.ballsPerGame,
+      ballSaveSeconds: g.cfg.rules.ballSave.seconds,
+      kickbackArmed: [...s.kickbackArmed],
       t: s.time,
       phase: s.readyBall ? 'ready' : (s.balls[0]?.phase ?? 'none'),
       balls: s.balls.length,
@@ -43,10 +47,11 @@ const st = (page) =>
       targetDropped: [...s.targetDropped],
       dropClears: r.stats.dropBankClears,
       kickbacks: r.stats.kickbacks,
-      kickbackArmed: [...r.kickbacks],
+      kickbacksRule: [...r.kickbacks],
       ballSaves: r.stats.ballSaves,
       autoCharge: s.autoPlungerCharge,
       score: r.score,
+      best: r.best,
       bonusX: r.bonusX,
       hud: document.getElementById('score').textContent.replace(/\s+/g, ' ').trim(),
       floatsActive: document.querySelectorAll('#floating-scores .float-score:not(.hidden)').length,
@@ -189,6 +194,61 @@ async function desktop(browser, channel) {
   s = await st(page);
   check('熱切回進化版 v0.9', s.preset === 'modern' && s.hud.includes('進化版 v0.9'), s.hud);
 
+  // 5b) v0.9.4：難度切換（專家 / 休閒 / 標準）與分模式最高分隔離
+  await page.click('#btn-pause');
+  await sleep(220);
+  const diffUiCheck = await page.locator('#pause').textContent();
+  check(
+    '設定面板含三種難度模式切換鈕',
+    diffUiCheck.includes('難度模式') && diffUiCheck.includes('休閒') && diffUiCheck.includes('標準') && diffUiCheck.includes('專家'),
+  );
+  await page.locator('#pause button[data-difficulty="expert"]').click();
+  await sleep(450);
+  s = await st(page);
+  const expertOk =
+    s.difficulty === 'expert' &&
+    s.ballsPerGame === 3 &&
+    s.ballSaveSeconds === 5 &&
+    s.kickbacksRule[0] === false &&
+    s.kickbacksRule[1] === false &&
+    s.kickbackArmed[0] === false &&
+    s.hud.includes('進化版 v0.9 · 專家');
+  check('切換專家模式：5 秒保護、開輪無護盾、HUD 標示正確', expertOk, JSON.stringify({ d: s.difficulty, kb: s.kickbackArmed, hud: s.hud }));
+
+  await page.evaluate(() => {
+    const { game, rules } = window.__gs;
+    rules.handle({ type: 'target', ball: 1, index: 0, impact: 120 }, game);
+  });
+  const expertScore = (await st(page)).score;
+
+  await page.click('#btn-pause');
+  await sleep(220);
+  await page.locator('#pause button[data-difficulty="casual"]').click();
+  await sleep(450);
+  s = await st(page);
+  const casualModeCheck = await page.evaluate(() => ({
+    expertBest: window.__gs.prefs.bestFor('modern', 'expert'),
+    casualBest: window.__gs.prefs.bestFor('modern', 'casual'),
+  }));
+  check(
+    '切換休閒模式：5 球・15 秒保護・雙側護盾，且各難度最高分互不覆蓋',
+    s.difficulty === 'casual' &&
+      s.ballsPerGame === 5 &&
+      s.ballSaveSeconds === 15 &&
+      s.kickbackArmed[0] === true &&
+      s.hud.includes('進化版 v0.9 · 休閒') &&
+      casualModeCheck.expertBest >= expertScore &&
+      casualModeCheck.casualBest === 0,
+    JSON.stringify({ d: s.difficulty, balls: s.ballsPerGame, ...casualModeCheck }),
+  );
+
+  await page.click('#btn-pause');
+  await sleep(220);
+  await page.locator('#pause button[data-difficulty="standard"]').click();
+  await sleep(450);
+  s = await st(page);
+  check('切回標準模式恢復 3 球・10 秒保護・預設標籤', s.difficulty === 'standard' && s.ballsPerGame === 3 && s.ballSaveSeconds === 10);
+
   // 右坡先入帳才放出第二顆球，下一幀的浮分仍須顯示原分。
   const ramp = await page.evaluate(async () => {
     const { game, rules, sim } = window.__gs;
@@ -324,6 +384,31 @@ async function phone(browser, channel) {
     Ljp.sw <= Ljp.w && Ljp.hud.includes('JP 任一高架') && Ljp.r.top >= Ljp.sb - 2 && Ljp.r.bottom <= Ljp.h,
     `${Ljp.hud} | sb=${Ljp.sb.toFixed(0)} top=${Ljp.r.top.toFixed(0)}`,
   );
+
+  // 切換至專家難度檢查 Pixel 7 直向含難度標籤 HUD 仍不溢出不壓迫桌面
+  await page.evaluate(() => window.__gs.switchDifficulty('expert'));
+  await sleep(450);
+  await page.screenshot({ path: `test-results/m5-${channel}-Pixel-expert.png` });
+  const Lexp = await page.evaluate(() => {
+    const r = window.__gs.view.tableScreenRect();
+    const sc = document.getElementById('score').getBoundingClientRect();
+    return {
+      r,
+      sb: sc.bottom,
+      sw: sc.right,
+      w: innerWidth,
+      h: innerHeight,
+      hud: document.getElementById('score').textContent.replace(/\s+/g, ' ').trim(),
+    };
+  });
+  check(
+    'Pixel 7 直向（專家標籤）：計分板無溢出且桌面無裁切',
+    Lexp.sw <= Lexp.w && Lexp.hud.includes('進化版 v0.9 · 專家') && Lexp.r.top >= Lexp.sb - 2 && Lexp.r.bottom <= Lexp.h,
+    `${Lexp.hud} | sw=${Lexp.sw.toFixed(0)}/${Lexp.w} sb=${Lexp.sb.toFixed(0)} top=${Lexp.r.top.toFixed(0)}`,
+  );
+  await page.evaluate(() => window.__gs.switchDifficulty('standard'));
+  await sleep(300);
+
   check('無 console 錯誤', errors.length === 0, errors.slice(0, 3).join(' | '));
   await context.close();
 }

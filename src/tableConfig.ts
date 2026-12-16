@@ -14,6 +14,52 @@ export type MissionKind = 'ramps' | 'bumper' | 'combo' | 'spin' | 'target' | 'ra
 
 export type TablePreset = 'modern' | 'classic';
 
+export type Difficulty = 'casual' | 'standard' | 'expert';
+
+export interface DifficultySpec {
+  readonly id: Difficulty;
+  readonly label: string;
+  readonly summary: string;
+  readonly ballsPerGame: number;
+  readonly ballSaveSeconds: number;
+  readonly kickbackStartArmed: boolean;
+  readonly kickbackRechargeOnRollover: boolean;
+}
+
+export const DIFFICULTIES: Record<Difficulty, DifficultySpec> = {
+  casual: {
+    id: 'casual',
+    label: '休閒',
+    summary: '5 球・15 秒保護・雙側護盾',
+    ballsPerGame: 5,
+    ballSaveSeconds: 15,
+    kickbackStartArmed: true,
+    kickbackRechargeOnRollover: true,
+  },
+  standard: {
+    id: 'standard',
+    label: '標準',
+    summary: '3 球・10 秒保護・雙側護盾',
+    ballsPerGame: 3,
+    ballSaveSeconds: 10,
+    kickbackStartArmed: true,
+    kickbackRechargeOnRollover: true,
+  },
+  expert: {
+    id: 'expert',
+    label: '專家',
+    summary: '3 球・5 秒保護・開輪無護盾（僅全倒回充）',
+    ballsPerGame: 3,
+    ballSaveSeconds: 5,
+    kickbackStartArmed: false,
+    kickbackRechargeOnRollover: false,
+  },
+};
+
+export function parseDifficulty(v: string | null | undefined): Difficulty | null {
+  return v === 'casual' || v === 'standard' || v === 'expert' ? v : null;
+}
+
 export interface MissionSpec {
   readonly id: string;
   readonly kind: MissionKind;
@@ -31,6 +77,7 @@ export type RampPoint = readonly [x: number, z: number, y: number];
 
 export const tableConfig = {
   preset: 'classic' as TablePreset,
+  difficulty: 'standard' as Difficulty,
   units: { name: 'cm', unitsPerMeter: 100 },
 
   /** 桌面外框（內側淨空） */
@@ -210,6 +257,8 @@ export const tableConfig = {
     /** Outlane 電磁護盾回彈（Kickback） */
     kickback: {
       enabled: false,
+      startArmed: true,
+      rechargeOnRollover: true,
       triggerZ: 36.5,
       kickVz: -225,
       kickVx: 24,
@@ -534,11 +583,13 @@ type Widen<T> = T extends number
     ? boolean
     : T extends TablePreset
       ? TablePreset
-      : T extends string
-        ? string
-        : T extends MissionSpec
-          ? MissionSpec
-          : { readonly [K in keyof T]: Widen<T[K]> };
+      : T extends Difficulty
+        ? Difficulty
+        : T extends string
+          ? string
+          : T extends MissionSpec
+            ? MissionSpec
+            : { readonly [K in keyof T]: Widen<T[K]> };
 export type TableConfig = Widen<typeof tableConfig>;
 
 /** Phase 2（v0.9.0）進化版檯面配置：含 Slingshots、Inlane/Outlane 分道、Drop Targets、ABC Rollover 與 Auto-Plunger */
@@ -654,8 +705,30 @@ export const modernTableConfig: TableConfig = {
   },
 };
 
-export function getTableConfig(preset: TablePreset): TableConfig {
-  return preset === 'classic' ? tableConfig : modernTableConfig;
+export function getTableConfig(preset: TablePreset, difficulty: Difficulty = 'standard'): TableConfig {
+  const base = preset === 'classic' ? tableConfig : modernTableConfig;
+  if (difficulty === 'standard') return base;
+  const spec = DIFFICULTIES[difficulty];
+  return {
+    ...base,
+    difficulty,
+    outlanes: {
+      ...base.outlanes,
+      kickback: {
+        ...base.outlanes.kickback,
+        startArmed: spec.kickbackStartArmed,
+        rechargeOnRollover: spec.kickbackRechargeOnRollover,
+      },
+    },
+    rules: {
+      ...base.rules,
+      ballsPerGame: spec.ballsPerGame,
+      ballSave: {
+        ...base.rules.ballSave,
+        seconds: spec.ballSaveSeconds,
+      },
+    },
+  };
 }
 
 export const deg = (d: number): number => (d * Math.PI) / 180;

@@ -186,7 +186,7 @@ export class GameRules {
     this.lights = cfg.targets.items.map(() => false);
     this.jackpotTargets = cfg.targets.items.map(() => false);
     this.rolloverLights = cfg.rollovers.labels.map(() => false);
-    const kbOn = cfg.outlanes.kickback.enabled;
+    const kbOn = cfg.outlanes.kickback.enabled && cfg.outlanes.kickback.startArmed;
     this.kickbacks = [kbOn, kbOn];
   }
 
@@ -357,7 +357,7 @@ export class GameRules {
     // 2) Outlane 護盾待充能導引
     const kickbackNeedRecharge = this.cfg.outlanes.kickback.enabled && (!this.kickbacks[0] || !this.kickbacks[1]);
     if (kickbackNeedRecharge) {
-      rollovers = 'kickback';
+      if (this.cfg.outlanes.kickback.rechargeOnRollover) rollovers = 'kickback';
       if (targets === 'none') targets = 'kickback';
     }
 
@@ -434,7 +434,7 @@ export class GameRules {
     this.tilted = false;
     this.combo = 0;
     this.lastRampAt = -1;
-    const kbOn = this.cfg.outlanes.kickback.enabled;
+    const kbOn = this.cfg.outlanes.kickback.enabled && this.cfg.outlanes.kickback.startArmed;
     this.kickbacks = [kbOn, kbOn];
     this.round = GameRules.freshRound();
   }
@@ -534,7 +534,7 @@ export class GameRules {
             this.rolloverLights = this.rolloverLights.map(() => false);
             this.award(sc.rolloverClear, `ABC 全亮！結算 ×${this.bonusX}`, host);
             this.emitRule({ type: 'rolloverClear', banner: `ABC 全亮！結算 ×${this.bonusX}` });
-            this.rechargeKickbacks();
+            if (this.cfg.outlanes.kickback.rechargeOnRollover) this.rechargeKickbacks();
           }
         }
         break;

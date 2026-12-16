@@ -1,7 +1,7 @@
-import type { TablePreset } from '../tableConfig';
+import { parseDifficulty, type Difficulty, type TablePreset } from '../tableConfig';
 
 /**
- * 本機保存：最高分（依檯面分開保存並相容舊版資料）、靜音、音量、BGM、畫質與震動設定。
+ * 本機保存：最高分（依「檯面 × 難度」分開保存並相容舊版資料）、靜音、音量、BGM、畫質與震動設定。
  * （localStorage；無痕模式或被封鎖時安靜退回記憶體）。
  */
 export interface KeyValueStore {
@@ -9,12 +9,16 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
+export type ModeKey = `${TablePreset}:${Difficulty}`;
+
 const KEY = 'gravity-station.v1';
 
 interface Saved {
   best: number;
   bestByTable: { classic: number; modern: number };
+  bestByMode: Partial<Record<ModeKey, number>>;
   tablePreset: TablePreset;
+  difficulty: Difficulty;
   muted: boolean;
   volume: number;
   bgmVolume: number;
@@ -28,11 +32,15 @@ const cleanScore = (n: unknown): number => {
   return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
 };
 
+const modeKey = (preset: TablePreset, difficulty: Difficulty): ModeKey => `${preset}:${difficulty}`;
+
 export class LocalPrefs {
   private data: Saved = {
     best: 0,
     bestByTable: { classic: 0, modern: 0 },
+    bestByMode: {},
     tablePreset: 'modern',
+    difficulty: 'standard',
     muted: false,
     volume: 1,
     bgmVolume: 0.55,
@@ -50,11 +58,31 @@ export class LocalPrefs {
         const v = JSON.parse(raw) as Partial<Saved>;
         const legacyBest = cleanScore(v.best);
         const byTable = v.bestByTable && typeof v.bestByTable === 'object' ? v.bestByTable : undefined;
-        const classicBest = byTable ? cleanScore(byTable.classic) : legacyBest;
+        const classicBest = Math.max(byTable ? cleanScore(byTable.classic) : legacyBest, byTable ? 0 : legacyBest);
         const modernBest = byTable ? cleanScore(byTable.modern) : 0;
-        this.data.bestByTable = { classic: Math.max(classicBest, byTable ? 0 : legacyBest), modern: modernBest };
-        this.data.best = Math.max(legacyBest, this.data.bestByTable.classic, this.data.bestByTable.modern);
+
+        const bestByMode: Partial<Record<ModeKey, number>> = {};
+        if (v.bestByMode && typeof v.bestByMode === 'object') {
+          for (const preset of ['classic', 'modern'] as const) {
+            for (const diff of ['casual', 'standard', 'expert'] as const) {
+              const k = modeKey(preset, diff);
+              const val = cleanScore((v.bestByMode as Record<string, unknown>)[k]);
+              if (val > 0) bestByMode[k] = val;
+            }
+          }
+        }
+        // 將舊版經典／進化版紀錄自動遷移至 standard 難度榜（取較高者）
+        const migratedClassic = Math.max(bestByMode['classic:standard'] ?? 0, classicBest);
+        const migratedModern = Math.max(bestByMode['modern:standard'] ?? 0, modernBest);
+        if (migratedClassic > 0) bestByMode['classic:standard'] = migratedClassic;
+        if (migratedModern > 0) bestByMode['modern:standard'] = migratedModern;
+
+        this.data.bestByTable = { classic: migratedClassic, modern: migratedModern };
+        this.data.bestByMode = bestByMode;
+        const modeMax = Math.max(0, ...Object.values(bestByMode).map((x) => x ?? 0));
+        this.data.best = Math.max(legacyBest, migratedClassic, migratedModern, modeMax);
         this.data.tablePreset = v.tablePreset === 'classic' || v.tablePreset === 'modern' ? v.tablePreset : 'modern';
+        this.data.difficulty = parseDifficulty(v.difficulty) ?? 'standard';
         this.data.muted = v.muted === true;
         const vol = Number(v.volume);
         this.data.volume = Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
@@ -74,12 +102,18 @@ export class LocalPrefs {
     return this.data.best;
   }
 
-  bestFor(preset: TablePreset): number {
-    return this.data.bestByTable[preset];
+  bestFor(preset: TablePreset, difficulty: Difficulty = 'standard'): number {
+    const val = this.data.bestByMode[modeKey(preset, difficulty)];
+    if (val !== undefined) return val;
+    return difficulty === 'standard' ? this.data.bestByTable[preset] : 0;
   }
 
   get tablePreset(): TablePreset {
     return this.data.tablePreset;
+  }
+
+  get difficulty(): Difficulty {
+    return this.data.difficulty;
   }
 
   get muted(): boolean {
@@ -114,11 +148,14 @@ export class LocalPrefs {
     return true;
   }
 
-  /** 依目前檯面模式保存最高分 */
-  offerBestFor(preset: TablePreset, score: number): boolean {
+  /** 依目前檯面與難度模式保存最高分 */
+  offerBestFor(preset: TablePreset, score: number, difficulty: Difficulty = 'standard'): boolean {
     const clean = cleanScore(score);
-    if (!(clean > this.data.bestByTable[preset])) return false;
-    this.data.bestByTable[preset] = clean;
+    const key = modeKey(preset, difficulty);
+    const prev = this.bestFor(preset, difficulty);
+    if (!(clean > prev)) return false;
+    this.data.bestByMode[key] = clean;
+    if (difficulty === 'standard') this.data.bestByTable[preset] = clean;
     this.data.best = Math.max(this.data.best, clean);
     this.write();
     return true;
@@ -126,6 +163,11 @@ export class LocalPrefs {
 
   setTablePreset(preset: TablePreset): void {
     this.data.tablePreset = preset;
+    this.write();
+  }
+
+  setDifficulty(difficulty: Difficulty): void {
+    this.data.difficulty = difficulty;
     this.write();
   }
 

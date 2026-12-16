@@ -2,11 +2,12 @@
  * 彈窗與說明介面：暫停與設定（含折疊玩法導引）、遊戲結束結算卡片、操作說明面板。
  */
 import type { GameRules } from '../game/rules';
-import type { TableConfig, TablePreset } from '../tableConfig';
+import { DIFFICULTIES, type Difficulty, type TableConfig, type TablePreset } from '../tableConfig';
 import { el, kbd, setText } from './dom';
 
 export interface ModalCallbacks {
   getPreset: () => TablePreset;
+  getDifficulty: () => Difficulty;
   getVolume: () => number;
   getBgmVolume: () => number;
   getHaptics: () => boolean;
@@ -14,6 +15,7 @@ export interface ModalCallbacks {
   getReducedMotion: () => boolean;
   onUnlockAudio: () => void;
   onPresetChange: (preset: TablePreset) => void;
+  onSelectDifficulty: (difficulty: Difficulty) => void;
   onVolumeChange: (v: number) => void;
   onBgmVolumeChange: (v: number) => void;
   onHapticsToggle: () => void;
@@ -27,6 +29,8 @@ export interface ModalCallbacks {
 export class ModalUi {
   private readonly presetModernBtn: HTMLButtonElement;
   private readonly presetClassicBtn: HTMLButtonElement;
+  private readonly difficultyBtns: Record<Difficulty, HTMLButtonElement>;
+  private readonly difficultyNoteEl: HTMLElement;
   private readonly volValueEl: HTMLElement;
   private readonly volInputEl: HTMLInputElement;
   private readonly bgmValueEl: HTMLElement;
@@ -81,6 +85,25 @@ export class ModalUi {
     const presetRow = el('div', 'setting-row', [
       el('div', undefined, [el('div', undefined, ['檯面版本']), el('div', 'setting-note', ['切換後將重新開局'])]),
       el('div', 'preset-group', [this.presetModernBtn, this.presetClassicBtn]),
+    ]);
+
+    const makeDiffBtn = (d: Difficulty) => {
+      const btn = el('button', 'preset-btn', [DIFFICULTIES[d].label]);
+      btn.type = 'button';
+      btn.dataset.difficulty = d;
+      btn.addEventListener('click', () => cb.onSelectDifficulty(d));
+      return btn;
+    };
+    this.difficultyBtns = {
+      casual: makeDiffBtn('casual'),
+      standard: makeDiffBtn('standard'),
+      expert: makeDiffBtn('expert'),
+    };
+    this.difficultyNoteEl = el('div', 'setting-note', [DIFFICULTIES[cfg.difficulty].summary]);
+    this.difficultyNoteEl.id = 'difficulty-note';
+    const difficultyRow = el('div', 'setting-row', [
+      el('div', undefined, [el('div', undefined, ['難度模式']), this.difficultyNoteEl]),
+      el('div', 'preset-group', [this.difficultyBtns.casual, this.difficultyBtns.standard, this.difficultyBtns.expert]),
     ]);
 
     this.volValueEl = el('span', 'dim', [`${Math.round(cb.getVolume() * 100)}%`]);
@@ -146,6 +169,7 @@ export class ModalUi {
       el('div', 'card', [
         pauseTitleEl,
         presetRow,
+        difficultyRow,
         volRow,
         bgmRow,
         hapticsRow,
@@ -293,8 +317,10 @@ export class ModalUi {
 
   setConfig(cfg: TableConfig): void {
     const [skLo, skHi] = cfg.skillShot.speedHint;
+    const diffSpec = DIFFICULTIES[cfg.difficulty];
     const items = [
       el('li', undefined, ['操作：桌機用 ← / Z 與 → / / 控擋板、空白鍵蓄力發球、↑ / A / D 搖檯；手機點左／右半邊控擋板，右下角長按發球。']),
+      el('li', undefined, [`難度（${diffSpec.label}）：每局 ${cfg.rules.ballsPerGame} 顆球、發球保護 ${cfg.rules.ballSave.seconds} 秒。`]),
       el('li', undefined, [`技巧路線：發球抓準綠區適中力道（約 ${skLo}–${skHi} cm/s）穿過上方技巧球道拿加分。`]),
       el('li', undefined, ['雙球／三球：點亮 3 顆目標燈後打入右直坡啟動雙球 ×2；中央轉輪轉滿點亮鎖球燈，打左環形高架鎖 2 顆啟動三球 ×3。']),
       el('li', undefined, [
@@ -306,7 +332,13 @@ export class ModalUi {
     ];
     if (cfg.preset === 'modern') {
       items.push(el('li', undefined, ['進化版機構：三角 Slingshot 彈射、頂部 A/B/C 通道（擋板切燈）提升倍率、可擊倒目標組與自動發球器。']));
-      items.push(el('li', undefined, ['外側防吸球：兩側 Outlane 內建護盾回彈（開輪自動充能，完成 ABC 或目標組全倒可重新充能）。']));
+      items.push(
+        el('li', undefined, [
+          cfg.outlanes.kickback.startArmed
+            ? '外側防吸球：兩側 Outlane 內建護盾回彈（開輪自動充能，完成 ABC 或目標組全倒可重新充能）。'
+            : '外側防吸球：專家模式開輪無護盾，擊倒全部目標（Drop Targets）可充能雙側護盾。',
+        ]),
+      );
     }
     this.rulesListEl.replaceChildren(...items);
   }
@@ -317,6 +349,15 @@ export class ModalUi {
     this.presetClassicBtn.classList.toggle('active', preset === 'classic');
     this.presetModernBtn.setAttribute('aria-pressed', String(preset === 'modern'));
     this.presetClassicBtn.setAttribute('aria-pressed', String(preset === 'classic'));
+
+    const difficulty = this.cb.getDifficulty();
+    for (const d of ['casual', 'standard', 'expert'] as const) {
+      const btn = this.difficultyBtns[d];
+      const active = difficulty === d;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    setText(this.difficultyNoteEl, DIFFICULTIES[difficulty].summary);
 
     this.volInputEl.value = String(Math.round(this.cb.getVolume() * 100));
     this.volValueEl.textContent = `${this.volInputEl.value}%`;

@@ -7,7 +7,7 @@ import type { Sfx } from '../platform/audio';
 import type { LocalPrefs } from '../platform/storage';
 import type { TouchUi } from '../platform/touch';
 import type { TableRenderer } from '../render/TableRenderer';
-import type { TableConfig, TablePreset } from '../tableConfig';
+import type { Difficulty, TableConfig, TablePreset } from '../tableConfig';
 
 export interface DevGlobalContext {
   readonly game: Game;
@@ -20,6 +20,7 @@ export interface DevGlobalContext {
   readonly showTouchUi: () => void;
   readonly action: (a: DevAction) => void;
   readonly switchTable: (preset: TablePreset) => void;
+  readonly switchDifficulty: (difficulty: Difficulty) => void;
 }
 
 export function registerDevGlobal(ctx: DevGlobalContext): void {
@@ -41,6 +42,9 @@ export function registerDevGlobal(ctx: DevGlobalContext): void {
       get preset() {
         return ctx.cfg.preset;
       },
+      get difficulty() {
+        return ctx.cfg.difficulty;
+      },
       get view() {
         return ctx.view;
       },
@@ -49,6 +53,7 @@ export function registerDevGlobal(ctx: DevGlobalContext): void {
       touch: ctx.touch,
       showTouchUi: ctx.showTouchUi,
       switchTable: ctx.switchTable,
+      switchDifficulty: ctx.switchDifficulty,
       runBatch: async () => {
         const { runHighSpeedBatch } = await import('../sim/highSpeedBatch');
         return runHighSpeedBatch({ cfg: ctx.cfg });

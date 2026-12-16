@@ -11,7 +11,7 @@ import { TableRenderer } from './render/TableRenderer';
 import { FixedStepper } from './sim/fixedStep';
 import { initRapier } from './sim/physics';
 import type { GameEvent } from './sim/simulation';
-import { getTableConfig, type TableConfig, type TablePreset } from './tableConfig';
+import { getTableConfig, parseDifficulty, type Difficulty, type TableConfig, type TablePreset } from './tableConfig';
 import { createActionHandler } from './ui/actionHandler';
 import { AudioBridge } from './ui/AudioBridge';
 import { BannerQueue } from './ui/BannerQueue';
@@ -29,9 +29,10 @@ async function main() {
   const prefs = new LocalPrefs();
   const qTable = params.get('table');
   let currentPreset: TablePreset = qTable === 'classic' || qTable === 'modern' ? qTable : prefs.tablePreset;
-  let cfg: TableConfig = getTableConfig(currentPreset);
+  let currentDifficulty: Difficulty = parseDifficulty(params.get('difficulty')) ?? prefs.difficulty;
+  let cfg: TableConfig = getTableConfig(currentPreset, currentDifficulty);
   let game = new Game(cfg);
-  game.rules.best = prefs.bestFor(currentPreset);
+  game.rules.best = prefs.bestFor(currentPreset, currentDifficulty);
   const sfx = new Sfx(prefs.muted, prefs.volume, prefs.bgmVolume);
   const haptics = new Haptics(prefs.haptics);
 
@@ -99,8 +100,8 @@ async function main() {
 
   let lastBestSaveAt = -Infinity;
   const flushBest = () => {
-    if (game.rules.best > prefs.bestFor(currentPreset)) {
-      prefs.offerBestFor(currentPreset, game.rules.best);
+    if (game.rules.best > prefs.bestFor(currentPreset, currentDifficulty)) {
+      prefs.offerBestFor(currentPreset, game.rules.best, currentDifficulty);
       lastBestSaveAt = performance.now();
     }
   };
@@ -182,8 +183,8 @@ async function main() {
 
   let modals: ModalUi | undefined;
 
-  const switchTable = (nextPreset: TablePreset) => {
-    if (nextPreset === currentPreset) return;
+  const applyMode = (nextPreset: TablePreset, nextDifficulty: Difficulty) => {
+    if (nextPreset === currentPreset && nextDifficulty === currentDifficulty) return;
     flushBest();
     input.clear();
     bannerQueue.clear();
@@ -193,10 +194,12 @@ async function main() {
     game.dispose();
 
     currentPreset = nextPreset;
+    currentDifficulty = nextDifficulty;
     prefs.setTablePreset(nextPreset);
-    cfg = getTableConfig(nextPreset);
+    prefs.setDifficulty(nextDifficulty);
+    cfg = getTableConfig(nextPreset, nextDifficulty);
     game = new Game(cfg);
-    game.rules.best = prefs.bestFor(currentPreset);
+    game.rules.best = prefs.bestFor(currentPreset, currentDifficulty);
     game.sim.monitorEnabled = devAllowed || devPanel;
     view = buildRenderer(game, cfg);
 
@@ -210,6 +213,8 @@ async function main() {
     layout();
     sfx.play('start');
   };
+  const switchTable = (nextPreset: TablePreset) => applyMode(nextPreset, currentDifficulty);
+  const switchDifficulty = (nextDifficulty: Difficulty) => applyMode(currentPreset, nextDifficulty);
 
   const touch = attachTouch(
     input,
@@ -236,6 +241,7 @@ async function main() {
 
   modals = new ModalUi(requireEl('pause'), requireEl('over'), requireEl('help'), btnPause, btnHelp, cfg, touch.active, {
     getPreset: () => currentPreset,
+    getDifficulty: () => currentDifficulty,
     getVolume: () => sfx.volume,
     getBgmVolume: () => sfx.bgmVolume,
     getHaptics: () => haptics.enabled,
@@ -244,6 +250,10 @@ async function main() {
     onUnlockAudio: unlockAudio,
     onPresetChange: (preset) => {
       switchTable(preset);
+      setPaused(false);
+    },
+    onSelectDifficulty: (difficulty) => {
+      switchDifficulty(difficulty);
       setPaused(false);
     },
     onVolumeChange: (v) => {
@@ -369,6 +379,7 @@ async function main() {
       showTouchUi,
       action: handle,
       switchTable,
+      switchDifficulty,
     });
   }
 
@@ -480,9 +491,9 @@ async function main() {
       const ballLostThisFrame = ruleEvents.some((e) => e.type === 'ballLost' || e.type === 'gameOver');
       audioBridge.playFrame(game.sim, fresh, ruleEvents, (text) => bannerQueue.enqueue(text));
 
-      if (game.rules.best > prefs.bestFor(currentPreset)) {
+      if (game.rules.best > prefs.bestFor(currentPreset, currentDifficulty)) {
         if (game.rules.state === 'gameOver' || ballLostThisFrame || now - lastBestSaveAt >= 200) {
-          prefs.offerBestFor(currentPreset, game.rules.best);
+          prefs.offerBestFor(currentPreset, game.rules.best, currentDifficulty);
           lastBestSaveAt = now;
         }
       }
