@@ -106,6 +106,8 @@ export interface RulesStats {
   wizardBonus: number;
   jackpots: number;
   superJackpots: number;
+  /** 本局累計實際遊玩秒數（僅 playing 狀態累計） */
+  playSeconds: number;
 }
 
 /** 這個球輪累積、要在結算時計分的次數 */
@@ -217,6 +219,7 @@ export class GameRules {
       wizardBonus: 0,
       jackpots: 0,
       superJackpots: 0,
+      playSeconds: 0,
     };
   }
 
@@ -874,6 +877,7 @@ export class GameRules {
 
   tick(dt: number): void {
     this.time += dt;
+    if (this.state === 'playing' && dt > 0) this.stats.playSeconds += dt;
     this.tiltMeter = Math.max(0, this.tiltMeter - this.cfg.rules.tilt.decayPerSec * dt);
     if (this.saveUntil >= 0 && this.time > this.saveUntil) this.saveUntil = -1;
     if (this.wizardUntil >= 0 && this.time > this.wizardUntil) this.endWizard(true);
